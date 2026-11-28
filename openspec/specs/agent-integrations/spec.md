@@ -13,7 +13,7 @@ tiili SHALL install or uninstall an integration only when the user saves the Int
 - **THEN** no integration is installed
 
 ### Requirement: Integration status from disk
-Each integration's checkbox SHALL show whether it is installed on disk when the dialog opens. When its tool (`omp` or `claude`) is not on PATH, its row SHALL say so and what to install, and its checkbox SHALL not be tickable; an installed one SHALL still be untickable, so it can be turned off. On macOS and Linux, PATH SHALL mean the user's shell's as an interactive login shell, then as a plain login shell, then tiili's own, so a folder added only in `~/.zshrc` counts, as does one an interactive shell that fails or hangs would miss.
+Each integration's checkbox SHALL show whether it is installed on disk when the dialog opens. When its tool (`omp` or `claude`) is not on PATH, its row SHALL say so and what to install, and its checkbox SHALL not be tickable; an installed one SHALL still be untickable, so it can be turned off.
 
 #### Scenario: Installed outside the app
 - **WHEN** `~/.claude/skills/tiili-tiles/SKILL.md` exists and the dialog opens
@@ -23,13 +23,16 @@ Each integration's checkbox SHALL show whether it is installed on disk when the 
 - **WHEN** `omp` is not on PATH
 - **THEN** the Oh My Pi row says omp is not on PATH and to install Oh My Pi, and its box cannot be ticked
 
-#### Scenario: Tool on a PATH set in the shell's interactive files
-- **WHEN** tiili was started from the desktop and `claude` is in `~/.local/bin`, which only `~/.zshrc` adds to PATH
-- **THEN** the Claude Code rows can be ticked
-
 #### Scenario: Turn off without the tool
 - **WHEN** the skill is installed, `claude` is not on PATH, and the user unticks the skill and saves
 - **THEN** the `~/.claude/skills/tiili-tiles` folder is removed; with `omp` off PATH, unticking Oh My Pi subagent panes instead keeps its folder and shows an error and a fix
+
+### Requirement: Tool lookup on PATH
+On macOS and Linux, PATH SHALL mean the user's shell's as an interactive login shell, then as a plain login shell, then tiili's own, so a folder added only in `~/.zshrc` counts, as does one an interactive shell that fails or hangs would miss.
+
+#### Scenario: Tool on a PATH set in the shell's interactive files
+- **WHEN** tiili was started from the desktop and `claude` is in `~/.local/bin`, which only `~/.zshrc` adds to PATH
+- **THEN** the Claude Code rows can be ticked
 
 ### Requirement: Applying integrations
 Save SHALL install each newly ticked integration and uninstall each newly unticked one. When one fails, the dialog SHALL stay open showing that row's error and a fix to try, and integrations that succeeded SHALL stay applied.

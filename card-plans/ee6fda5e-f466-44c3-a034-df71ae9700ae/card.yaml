@@ -1,0 +1,21 @@
+format: 1
+slug: fix-failing-check-openspec
+title: "Fix failing check: openspec"
+x-harvaaja-card: ee6fda5e-f466-44c3-a034-df71ae9700ae
+x-harvaaja-owner: b480b8ae-9b42-451b-865d-ff78d89e33ad
+x-harvaaja-owner-name: Sohvamäkki
+x-harvaaja-owner-person: Reijo
+x-harvaaja-repairs-main: true
+route:
+  kind: no-spec-change
+  rationale: 'openspec --strict fails because the "Integration status from disk"
+    requirement text in the main agent-integrations spec is over 500 characters.
+    The fix is editorial: move the PATH-resolution sentence into its own
+    requirement in the main spec, keeping every behaviour and scenario. No
+    observable contract changes, so no new change is needed.'
+  citations:
+    - "openspec/specs/agent-integrations/spec.md: ### Requirement: Integration
+      status from disk (requirements[1], >500 chars)"
+    - openspec validate agent-integrations --type spec --strict reports the
+      WARNING
+  revision: 59873c78-715c-4461-9045-3ecdf4f393c6
