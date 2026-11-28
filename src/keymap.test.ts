@@ -60,6 +60,19 @@ const ctrlVCases: [string, Platform, KeyChord, ClipboardAction | null][] = [
   ["Ctrl+V pastes: macOS leaves Ctrl+V to the shell", "macos", chord("v", { ctrlKey: true }), null],
 ];
 
+describe("clipboardAction with Ctrl+C copies on and a selection", () => {
+  it.each([
+    ["Linux: plain Ctrl+C copies", "linux", chord("c", { ctrlKey: true }), "copy"],
+    ["Windows: plain Ctrl+C copies", "windows", chord("c", { ctrlKey: true }), "copy"],
+    ["Ctrl+Shift+C still copies", "linux", chord("C", { ctrlKey: true, shiftKey: true }), "copy"],
+    ["Plain Ctrl+V still reaches the shell", "linux", chord("v", { ctrlKey: true }), null],
+    ["Ctrl+Alt+C is not a clipboard key", "linux", chord("c", { ctrlKey: true, altKey: true }), null],
+    ["macOS leaves Ctrl+C to the shell", "macos", chord("c", { ctrlKey: true }), null],
+  ] as [string, Platform, KeyChord, ClipboardAction | null][])("%s", (_name, platform, event, expected) => {
+    expect(clipboardAction(event, platform, false, true)).toBe(expected);
+  });
+});
+
 describe("clipboardAction with Ctrl+V pastes on", () => {
   it.each(ctrlVCases)("%s", (_name, platform, event, expected) => {
     expect(clipboardAction(event, platform, true)).toBe(expected);

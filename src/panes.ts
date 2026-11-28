@@ -58,7 +58,7 @@ import {
   type SavedTab,
   type TabRestore,
 } from "./session";
-import { ctrlVPastes, type Settings } from "./settings";
+import { ctrlCCopies, ctrlVPastes, type Settings } from "./settings";
 import { zoomedSize } from "./responsive";
 import { give, Tab, type Pane, type TabHooks } from "./tab";
 import {
@@ -1738,8 +1738,10 @@ export class Panes {
       }
       return false;
     }
-    const pastes = ctrlVPastes(this.settings().behaviour.ctrlVPaste, this.platform);
-    return !handleClipboardKey(this.backend, terminal.term, event, this.platform, pastes);
+    const { behaviour } = this.settings();
+    const pastes = ctrlVPastes(behaviour.ctrlVPaste, this.platform);
+    const copies = ctrlCCopies(behaviour.ctrlCCopy, this.platform);
+    return !handleClipboardKey(this.backend, terminal.term, event, this.platform, pastes, copies);
   }
 
   /**
