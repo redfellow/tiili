@@ -10,8 +10,10 @@
 //!
 //! Nothing here installs or removes an integration unless the user saves the tab with its box changed; on a new app
 //! version [`refresh_installed`] rewrites the files of those already installed. Tools are looked up and run with a
-//! search path of the login shell's `PATH` then the app's ([`search_path`]), because an app started from the Dock
-//! or a desktop launcher does not get the `PATH` a terminal has. Commands go through a [`Runner`], so tests fake
+//! search path of the shell's `PATH` then the app's ([`search_path`]), because an app started from the Dock or a
+//! desktop launcher does not get the `PATH` a terminal has. The shell is asked both as an interactive login shell,
+//! which reads the files that set up a terminal (`~/.zshrc`, where many put `~/.local/bin` on `PATH`), and as a
+//! plain login shell, in case the interactive one fails or hangs. Commands go through a [`Runner`], so tests fake
 //! `omp`.
 
 use std::ffi::{OsStr, OsString};
@@ -42,7 +44,8 @@ pub const OMP_FILES: &[(&str, &str)] = &[
 /// The omp extension's package name, which `omp plugin list` shows and `omp plugin uninstall` takes.
 pub const OMP_PLUGIN: &str = "tiili-subagent-panes";
 
-/// How long the login shell gets to print its `PATH` before the app's own is used alone.
+/// How long the login shell gets to print its `PATH` before the app's own is used alone. The interactive and plain
+/// login shells are asked at the same time, so this is the longest the search path takes.
 pub const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// One integration as the Integrations tab lists it.
@@ -178,14 +181,11 @@ fn is_program(path: &Path) -> bool {
     }
 }
 
-/// The search path: the login shell's `PATH` (`login`) first, then the app's (`app`), each folder once.
-pub fn search_path(login: Option<&OsStr>, app: Option<&OsStr>) -> Vec<PathBuf> {
+/// The search path: the folders of each `PATH` in `paths` in order (the shell's first, then the app's), each folder
+/// once.
+pub fn search_path(paths: &[Option<&OsStr>]) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    for dir in [login, app]
-        .into_iter()
-        .flatten()
-        .flat_map(std::env::split_paths)
-    {
+    for dir in paths.iter().flatten().flat_map(std::env::split_paths) {
         if !dir.as_os_str().is_empty() && !dirs.contains(&dir) {
             dirs.push(dir);
         }
@@ -193,11 +193,17 @@ pub fn search_path(login: Option<&OsStr>, app: Option<&OsStr>) -> Vec<PathBuf> {
     dirs
 }
 
-/// The `PATH` a login shell `shell` sets up, or `None` when it fails, prints nothing or takes longer than
-/// `timeout` (it is then killed). Only the last line it prints counts, so a profile that prints is harmless.
-pub fn login_shell_path(shell: &Path, timeout: Duration) -> Option<OsString> {
+/// Marks the line with the `PATH` among whatever the shell's startup files print.
+const PATH_MARK: &str = "tiili-path:";
+
+/// The `PATH` a login shell `shell` sets up, interactive or not, or `None` when it fails, prints nothing or takes
+/// longer than `timeout` (it is then killed). Only the last marked line counts, so startup files that print are
+/// harmless.
+pub fn login_shell_path(shell: &Path, interactive: bool, timeout: Duration) -> Option<OsString> {
+    let flags: &[&str] = if interactive { &["-l", "-i"] } else { &["-l"] };
     let mut child = Command::new(shell)
-        .args(["-l", "-c", r#"printf '\n%s\n' "$PATH""#])
+        .args(flags)
+        .args(["-c", &format!(r#"printf '\n{PATH_MARK}%s\n' "$PATH""#)])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -218,23 +224,30 @@ pub fn login_shell_path(shell: &Path, timeout: Duration) -> Option<OsString> {
     if !child.wait().ok()?.success() {
         return None;
     }
-    let path = text.lines().rev().find(|line| !line.trim().is_empty())?;
-    Some(OsString::from(path.trim()))
+    let line = text.lines().rev().find(|line| line.contains(PATH_MARK))?;
+    let (_, path) = line.rsplit_once(PATH_MARK)?;
+    let path = path.trim();
+    (!path.is_empty()).then(|| OsString::from(path))
 }
 
-/// The search path this machine gives: on macOS and Linux the login shell's (`$SHELL`, else `/bin/sh`) `PATH`
-/// then the app's; on Windows the app's, which already comes from the registry.
+/// The search path this machine gives: on macOS and Linux the `PATH` of the user's shell (`$SHELL`, else `/bin/sh`)
+/// as an interactive login shell, then as a plain login shell, then the app's; on Windows the app's, which already
+/// comes from the registry.
 pub fn system_path() -> Vec<PathBuf> {
     let app = std::env::var_os("PATH");
-    let login = if cfg!(unix) {
+    let (interactive, login) = if cfg!(unix) {
         let shell = std::env::var_os("SHELL")
             .filter(|shell| !shell.is_empty())
             .map_or_else(|| PathBuf::from("/bin/sh"), PathBuf::from);
-        login_shell_path(&shell, LOGIN_SHELL_TIMEOUT)
+        std::thread::scope(|scope| {
+            let interactive = scope.spawn(|| login_shell_path(&shell, true, LOGIN_SHELL_TIMEOUT));
+            let login = login_shell_path(&shell, false, LOGIN_SHELL_TIMEOUT);
+            (interactive.join().ok().flatten(), login)
+        })
     } else {
-        None
+        (None, None)
     };
-    search_path(login.as_deref(), app.as_deref())
+    search_path(&[interactive.as_deref(), login.as_deref(), app.as_deref()])
 }
 
 /// Where the omp extension goes: `<app data>/integrations/omp-subagent-panes`.
