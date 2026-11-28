@@ -7,7 +7,7 @@ import {
 import { TILING_MODES, type TilingMode } from "./layout";
 import { MIN_RESPONSIVE_LINE_HEIGHT, MIN_RESPONSIVE_SIZE, RESPONSIVE_STRENGTH } from "./responsive";
 import {
-  APP_ICONS, type AppIcon, BOUNCE_MODES, type BounceMode, CURSOR_STYLES, ctrlVPasteFor, ctrlVPastes, type CursorStyle,
+  APP_ICONS, type AppIcon, BOUNCE_MODES, type BounceMode, CURSOR_STYLES, ctrlCCopies, ctrlCCopyFor, ctrlVPasteFor, ctrlVPastes, type CursorStyle,
   DEFAULT_FONT_FAMILY, DEFAULT_SETTINGS, FONT_RANGES, fontFamilyList, INACTIVE_OPACITY, normalize, NOTIFY_MODES,
   type NotifyMode,
   type PromptId, SCROLLBACK_RANGE, type Settings, ZEN_WIDTH_RANGE,
@@ -641,6 +641,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const scrollback = numberInput("scrollback", SCROLLBACK_RANGE);
   const restoreScrollback = element("input", { type: "checkbox", name: "restoreScrollback" });
   const ctrlVPaste = element("input", { type: "checkbox", name: "ctrlVPaste" });
+  const ctrlCCopy = element("input", { type: "checkbox", name: "ctrlCCopy" });
   scrollback.setAttribute("aria-label", "Scrollback lines");
   const zenWidth = numberInput("zenWidth", ZEN_WIDTH_RANGE);
   zenWidth.setAttribute("aria-label", "Zen width in columns");
@@ -807,6 +808,11 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
           infoButton("Paste",
             "Ctrl+Shift+V always pastes. With this on, plain Ctrl+V pastes too; off, Ctrl+V goes to the program in " +
             "the pane, as quoted-insert in the shell or visual block in Vim. On by default on Windows, off on Linux.")),
+        row("Copy", check(ctrlCCopy, "Ctrl+C copies a selection"),
+          infoButton("Copy",
+            "Ctrl+Shift+C always copies. With this on, plain Ctrl+C copies too while text is selected, and clears the " +
+            "selection; with nothing selected it interrupts as usual. Off, Ctrl+C always interrupts. On by default " +
+            "on Windows, off on Linux.")),
       ]),
       row("Reopen", check(restoreScrollback, "Restore scrollback and commands"),
         infoButton("Reopen",
@@ -992,6 +998,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     scrollback.value = String(settings.behaviour.scrollback);
     restoreScrollback.checked = settings.behaviour.restoreScrollback;
     ctrlVPaste.checked = ctrlVPastes(settings.behaviour.ctrlVPaste, options.platform);
+    ctrlCCopy.checked = ctrlCCopies(settings.behaviour.ctrlCCopy, options.platform);
     zenWidth.value = String(settings.zen.width);
     updatesAuto.checked = settings.updates.autoCheck;
     appIcon.set(settings.appIcon);
@@ -1027,6 +1034,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       scrollback: scrollback.valueAsNumber,
       restoreScrollback: restoreScrollback.checked,
       ctrlVPaste: ctrlVPasteFor(ctrlVPaste.checked, options.platform),
+      ctrlCCopy: ctrlCCopyFor(ctrlCCopy.checked, options.platform),
     },
     zen: { width: zenWidth.valueAsNumber },
     inactive: { opacity: inactiveOpacity.input.valueAsNumber, desaturate: inactiveDesaturate.checked },

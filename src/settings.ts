@@ -67,6 +67,12 @@ export interface BehaviourSettings {
    * for Windows, off for Linux). macOS pastes with ⌘V and leaves Ctrl+V to the shell either way.
    */
   ctrlVPaste: CtrlVPaste;
+  /**
+   * Whether plain Ctrl+C copies on Windows and Linux while the pane has a selection, then clears it; without a
+   * selection Ctrl+C stays an interrupt. `auto` follows the platform (on for Windows, off for Linux). macOS copies
+   * with ⌘C and leaves Ctrl+C to the shell either way.
+   */
+  ctrlCCopy: CtrlCCopy;
 }
 
 export const CTRL_V_PASTE = ["auto", "on", "off"] as const;
@@ -82,6 +88,20 @@ export function ctrlVPastes(setting: CtrlVPaste, platform: Platform): boolean {
 export function ctrlVPasteFor(pastes: boolean, platform: Platform): CtrlVPaste {
   if (pastes === ctrlVPastes("auto", platform)) return "auto";
   return pastes ? "on" : "off";
+}
+
+/** Saved like `ctrlVPaste`: auto, on or off. */
+export const CTRL_C_COPY = CTRL_V_PASTE;
+export type CtrlCCopy = CtrlVPaste;
+
+/** Whether plain Ctrl+C copies a selection on `platform` with the `ctrlCCopy` setting; the same defaults as Ctrl+V. */
+export function ctrlCCopies(setting: CtrlCCopy, platform: Platform): boolean {
+  return ctrlVPastes(setting, platform);
+}
+
+/** The `ctrlCCopy` setting that gives `copies` on `platform`: `auto` where that is the platform's default. */
+export function ctrlCCopyFor(copies: boolean, platform: Platform): CtrlCCopy {
+  return ctrlVPasteFor(copies, platform);
 }
 
 export interface ZenSettings {
@@ -188,7 +208,8 @@ export const DEFAULT_SETTINGS: Settings = {
   cursor: { style: "block", blink: true },
   tiling: { layout: "grid" },
   responsive: { enabled: true, strength: 0.5 },
-  behaviour: { hoverHighlight: true, startupSplash: true, scrollback: 10000, restoreScrollback: true, ctrlVPaste: "auto" },
+  behaviour: { hoverHighlight: true, startupSplash: true, scrollback: 10000, restoreScrollback: true, ctrlVPaste: "auto",
+    ctrlCCopy: "auto" },
   zen: { width: 140 },
   inactive: { opacity: 0.82, desaturate: false },
   appIcon: "system",
@@ -288,6 +309,9 @@ export function normalize(value: unknown): Settings {
       ctrlVPaste: CTRL_V_PASTE.includes(behaviour.ctrlVPaste as CtrlVPaste)
         ? (behaviour.ctrlVPaste as CtrlVPaste)
         : DEFAULT_SETTINGS.behaviour.ctrlVPaste,
+      ctrlCCopy: CTRL_C_COPY.includes(behaviour.ctrlCCopy as CtrlCCopy)
+        ? (behaviour.ctrlCCopy as CtrlCCopy)
+        : DEFAULT_SETTINGS.behaviour.ctrlCCopy,
     },
     zen: { width: number(zen.width, DEFAULT_SETTINGS.zen.width, ZEN_WIDTH_RANGE) },
     inactive: {

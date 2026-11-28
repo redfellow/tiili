@@ -17,10 +17,10 @@ The app SHALL copy the terminal selection and paste clipboard text with platform
 - **THEN** the selection is copied, or the clipboard text is pasted into the shell, and the key is not sent to the shell
 
 ### Requirement: Ctrl+C still interrupts
-On Windows and Linux plain Ctrl+C SHALL reach the shell as an interrupt.
+On Windows and Linux plain Ctrl+C SHALL reach the shell as an interrupt, except that with the Ctrl+C copies setting on it copies a selection instead.
 
 #### Scenario: Interrupt
-- **WHEN** the user presses Ctrl+C without Shift
+- **WHEN** the user presses Ctrl+C without Shift, with the Ctrl+C copies setting off or nothing selected
 - **THEN** the shell receives the interrupt character
 
 ### Requirement: Ctrl+V pastes setting
@@ -33,6 +33,21 @@ On Windows and Linux a "Ctrl+V pastes" setting SHALL make plain Ctrl+V paste lik
 #### Scenario: Turned on and off
 - **WHEN** the user turns Ctrl+V pastes on under Linux, or off under Windows, and presses plain Ctrl+V
 - **THEN** on Linux the clipboard is pasted, and on Windows the shell receives Ctrl+V
+
+### Requirement: Ctrl+C copies setting
+On Windows and Linux a "Ctrl+C copies a selection" setting SHALL make plain Ctrl+C copy the pane's selection like Ctrl+Shift+C and then clear the selection, the key not reaching the shell. With nothing selected plain Ctrl+C SHALL reach the shell as an interrupt. It SHALL default to on for Windows and off for Linux. macOS SHALL leave Ctrl+C to the shell either way.
+
+#### Scenario: Copy with a selection
+- **WHEN** the setting is on, text is selected in the pane and the user presses plain Ctrl+C
+- **THEN** the selection is copied and cleared, and the shell receives nothing
+
+#### Scenario: Interrupt without a selection
+- **WHEN** the setting is on, nothing is selected and the user presses plain Ctrl+C
+- **THEN** the shell receives the interrupt character
+
+#### Scenario: Turned off
+- **WHEN** the setting is off and the user presses plain Ctrl+C with text selected
+- **THEN** the shell receives the interrupt character
 
 ### Requirement: Right-click Copy and Paste
 Right-clicking the terminal SHALL offer Copy and Paste on all platforms. When the pointer is on a link, link items SHALL come first: Open Link and Copy Link (the target) for a URL or OSC 8 link; Open (absent for executables), Reveal in Finder / Show in Explorer / Show in Folder, and Copy Path (absolute) for a path.
