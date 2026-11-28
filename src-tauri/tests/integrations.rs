@@ -414,13 +414,14 @@ fn a_tool_only_on_the_login_shell_path_is_found_and_run() {
     let app = scratch.bin("app", &["claude"]);
     let join = |dirs: &[&Path]| std::env::join_paths(dirs).unwrap();
     // The app's PATH repeats a login folder; it is searched once.
-    let path = search_path(
+    let path = search_path(&[
         Some(&join(&[&login, &app])),
+        None,
         Some(&join(&[&app, Path::new("")])),
-    );
+    ]);
     assert_eq!(path, [login.clone(), app.clone()]);
     assert_eq!(
-        search_path(None, Some(&join(&[&app]))),
+        search_path(&[None, Some(&join(&[&app]))]),
         std::slice::from_ref(&app)
     );
 
@@ -444,7 +445,8 @@ fn a_tool_only_on_the_login_shell_path_is_found_and_run() {
     assert!(!row(&status(&without), OMP_SUBAGENT_PANES).available);
 }
 
-/// The login shell's PATH is the last line it prints; a shell that fails or hangs gives none.
+/// The login shell's PATH is the last marked line it prints; a shell that fails, hangs or prints no mark gives none.
+/// The interactive one is asked with `-l -i`, so it reads the files a terminal's shell does.
 #[cfg(unix)]
 #[test]
 fn login_shell_path_is_read_with_a_timeout() {
@@ -456,9 +458,15 @@ fn login_shell_path_is_read_with_a_timeout() {
     let cases: &[(&str, &str, Option<&str>)] = &[
         (
             "a profile that prints",
-            "#!/bin/sh\necho 'Welcome!'\nprintf '\\n/login/bin:/usr/bin\\n'\n",
+            "#!/bin/sh\necho 'Welcome!'\nprintf '\\ntiili-path:/login/bin:/usr/bin\\n'\necho 'Bye!'\n",
             Some("/login/bin:/usr/bin"),
         ),
+        (
+            "a startup file that prints on the same line",
+            "#!/bin/sh\nprintf '\\033]0;title\\007tiili-path:/login/bin\\n'\n",
+            Some("/login/bin"),
+        ),
+        ("no mark", "#!/bin/sh\necho '/not/a/path'\n", None),
         ("fails", "#!/bin/sh\nexit 1\n", None),
         ("hangs", "#!/bin/sh\nexec sleep 30\n", None),
     ];
@@ -470,10 +478,28 @@ fn login_shell_path_is_read_with_a_timeout() {
             fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
         }
         let started = Instant::now();
-        let got = login_shell_path(&shell, Duration::from_millis(500));
+        let got = login_shell_path(&shell, false, Duration::from_millis(500));
         assert_eq!(got.as_deref(), expected.map(OsStr::new), "{name}");
         assert!(started.elapsed() < Duration::from_secs(5), "{name}");
     }
+
+    // The interactive shell is started with -l -i: this one prints its PATH only when both are given.
+    let shell = scratch.0.join("interactive");
+    fs::write(
+        &shell,
+        "#!/bin/sh\n[ \"$1 $2\" = '-l -i' ] && printf 'tiili-path:/zshrc/bin\\n'\nexit 0\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let timeout = Duration::from_millis(500);
+    assert_eq!(
+        login_shell_path(&shell, true, timeout).as_deref(),
+        Some(OsStr::new("/zshrc/bin"))
+    );
+    assert_eq!(login_shell_path(&shell, false, timeout), None);
 }
 
 /// First run / Update with skill on: a new app version rewrites only the integrations that are installed, without
