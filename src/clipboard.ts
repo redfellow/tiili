@@ -19,10 +19,11 @@ const UNSAFE_CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
 /* eslint-enable no-control-regex */
 
 /** Carries out a clipboard action on the terminal. Copy with nothing selected does nothing. */
-async function run(backend: Backend, term: Terminal, action: ClipboardAction): Promise<void> {
+async function run(backend: Backend, term: Terminal, action: ClipboardAction, clear = false): Promise<void> {
   if (action === "copy") {
     const selection = term.getSelection();
     if (selection) await backend.writeClipboard(selection);
+    if (clear) term.clearSelection();
   } else if (action === "paste") {
     const text = await backend.readClipboard();
     // term.paste wraps the text in bracketed-paste markers when the shell asked for them.
@@ -57,14 +58,16 @@ function linkItems(
   ];
 }
 
-function runReporting(backend: Backend, term: Terminal, action: ClipboardAction): void {
-  run(backend, term, action).catch((error: unknown) => term.write(`\r\nCopy or paste failed: ${String(error)}\r\n`));
+function runReporting(backend: Backend, term: Terminal, action: ClipboardAction, clear = false): void {
+  run(backend, term, action, clear).catch((error: unknown) => term.write(`\r\nCopy or paste failed: ${String(error)}\r\n`));
 }
 
 /**
  * Handles a clipboard shortcut pressed in `term`. Returns true when the key is a clipboard key, which
  * then must not reach the shell. Where the backend's native menus carry the ⌘ shortcuts (the macOS app),
  * the menu carries the action out instead. `ctrlVPastes` makes plain Ctrl+V paste on Windows and Linux.
+ * `ctrlCCopies` makes plain Ctrl+C copy there while `term` has a selection, which it then clears so the next Ctrl+C
+ * interrupts; without a selection Ctrl+C reaches the shell.
  */
 export function handleClipboardKey(
   backend: Backend,
@@ -72,13 +75,14 @@ export function handleClipboardKey(
   event: KeyChord & { type: string; preventDefault(): void },
   platform: Platform,
   ctrlVPastes = false,
+  ctrlCCopies = false,
 ): boolean {
-  const action = clipboardAction(event, platform, ctrlVPastes);
+  const action = clipboardAction(event, platform, ctrlVPastes, ctrlCCopies && term.hasSelection());
   if (!action) return false;
   const viaMenu = platform === "macos" && backend.nativeMenus;
   if (!viaMenu && event.type === "keydown") {
     event.preventDefault();
-    runReporting(backend, term, action);
+    runReporting(backend, term, action, action === "copy" && !event.shiftKey);
   }
   return true;
 }

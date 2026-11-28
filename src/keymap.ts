@@ -47,8 +47,14 @@ export interface KeyChord {
  * Which clipboard action a key press asks for, or null when the key belongs to the shell.
  * macOS: ⌘C, ⌘V, ⌘A. Windows and Linux: Ctrl+Shift+C and Ctrl+Shift+V; plain Ctrl+C stays an interrupt. With
  * `ctrlVPastes` (the Ctrl+V pastes setting), plain Ctrl+V pastes too on Windows and Linux instead of reaching the shell.
+ * With `ctrlCCopies` (the Ctrl+C copies setting, and the pane has a selection), plain Ctrl+C copies instead.
  */
-export function clipboardAction(event: KeyChord, platform: Platform, ctrlVPastes = false): ClipboardAction | null {
+export function clipboardAction(
+  event: KeyChord,
+  platform: Platform,
+  ctrlVPastes = false,
+  ctrlCCopies = false,
+): ClipboardAction | null {
   if (event.altKey) return null;
   const key = event.key.toLowerCase();
   if (platform === "macos") {
@@ -59,7 +65,11 @@ export function clipboardAction(event: KeyChord, platform: Platform, ctrlVPastes
     return null;
   }
   if (!event.ctrlKey || event.metaKey) return null;
-  if (!event.shiftKey) return ctrlVPastes && key === "v" ? "paste" : null;
+  if (!event.shiftKey) {
+    if (ctrlVPastes && key === "v") return "paste";
+    if (ctrlCCopies && key === "c") return "copy";
+    return null;
+  }
   if (key === "c") return "copy";
   if (key === "v") return "paste";
   return null;

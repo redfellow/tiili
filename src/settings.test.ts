@@ -1,6 +1,6 @@
 // @harvaaja-test-tier: fast
 import { describe, expect, it } from "vitest";
-import { ctrlVPasteFor, ctrlVPastes, DEFAULT_SETTINGS, fontFamilyList, normalize, type Settings } from "./settings";
+import { ctrlCCopies, ctrlCCopyFor, ctrlVPasteFor, ctrlVPastes, DEFAULT_SETTINGS, fontFamilyList, normalize, type Settings } from "./settings";
 
 const font = DEFAULT_SETTINGS.font;
 const withFont = (patch: Partial<Settings["font"]>): Settings => ({ ...DEFAULT_SETTINGS, font: { ...font, ...patch } });
@@ -29,7 +29,7 @@ const cases: [string, unknown, Settings][] = [
     cursor: { style: "bar", blink: false },
     tiling: { layout: "tall" },
     responsive: { enabled: false, strength: 1.25 },
-    behaviour: { hoverHighlight: false, startupSplash: false, scrollback: 50000, restoreScrollback: false, ctrlVPaste: "on" },
+    behaviour: { hoverHighlight: false, startupSplash: false, scrollback: 50000, restoreScrollback: false, ctrlVPaste: "on", ctrlCCopy: "off" },
     zen: { width: 180 },
     inactive: { opacity: 0.5, desaturate: true },
     appIcon: "dark",
@@ -43,7 +43,7 @@ const cases: [string, unknown, Settings][] = [
     cursor: { style: "bar", blink: false },
     tiling: { layout: "tall" },
     responsive: { enabled: false, strength: 1.25 },
-    behaviour: { hoverHighlight: false, startupSplash: false, scrollback: 50000, restoreScrollback: false, ctrlVPaste: "on" },
+    behaviour: { hoverHighlight: false, startupSplash: false, scrollback: 50000, restoreScrollback: false, ctrlVPaste: "on", ctrlCCopy: "off" },
     zen: { width: 180 },
     inactive: { opacity: 0.5, desaturate: true },
     appIcon: "dark",
@@ -103,6 +103,9 @@ const cases: [string, unknown, Settings][] = [
   ["Ctrl+V pastes turned off is kept", { behaviour: { ctrlVPaste: "off" } },
     { ...DEFAULT_SETTINGS, behaviour: { ...DEFAULT_SETTINGS.behaviour, ctrlVPaste: "off" } }],
   ["Ctrl+V pastes of an unknown value follows the platform", { behaviour: { ctrlVPaste: true } }, DEFAULT_SETTINGS],
+  ["Ctrl+C copies turned on is kept", { behaviour: { ctrlCCopy: "on" } },
+    { ...DEFAULT_SETTINGS, behaviour: { ...DEFAULT_SETTINGS.behaviour, ctrlCCopy: "on" } }],
+  ["Ctrl+C copies of an unknown value follows the platform", { behaviour: { ctrlCCopy: 1 } }, DEFAULT_SETTINGS],
   ["NaN scrollback is 10 000", { behaviour: { scrollback: Number.NaN } }, DEFAULT_SETTINGS],
   ["missing inactive and behaviour give their defaults", { theme: "koski" }, DEFAULT_SETTINGS],
   ["inactive and behaviour of the wrong type give their defaults", { inactive: [], behaviour: "on" }, DEFAULT_SETTINGS],
@@ -194,5 +197,23 @@ const familyCases: [string, string, string][] = [
 describe("fontFamilyList", () => {
   it.each(familyCases)("%s", (_name, family, expected) => {
     expect(fontFamilyList(family)).toBe(expected);
+  });
+});
+
+describe("ctrlCCopies", () => {
+  it("Default per platform: Ctrl+C copies a selection on Windows, not on Linux or macOS", () => {
+    expect(ctrlCCopies("auto", "windows")).toBe(true);
+    expect(ctrlCCopies("auto", "linux")).toBe(false);
+    expect(ctrlCCopies("auto", "macos")).toBe(false);
+  });
+  it("Turned on under Linux, off under Windows; macOS never", () => {
+    expect(ctrlCCopies("on", "linux")).toBe(true);
+    expect(ctrlCCopies("off", "windows")).toBe(false);
+    expect(ctrlCCopies("on", "macos")).toBe(false);
+  });
+  it("Saves auto where the choice is the platform's default", () => {
+    expect(ctrlCCopyFor(true, "windows")).toBe("auto");
+    expect(ctrlCCopyFor(true, "linux")).toBe("on");
+    expect(ctrlCCopyFor(false, "windows")).toBe("off");
   });
 });

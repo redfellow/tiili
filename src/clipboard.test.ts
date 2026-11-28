@@ -42,3 +42,38 @@ describe("handleClipboardKey with plain Ctrl+V", () => {
     expect(backend.readClipboard).not.toHaveBeenCalled();
   });
 });
+
+describe("handleClipboardKey with plain Ctrl+C", () => {
+  const setup = (selection: string) => {
+    const backend = { writeClipboard: vi.fn(() => Promise.resolve()), nativeMenus: false } as unknown as Backend;
+    const term = {
+      hasSelection: vi.fn(() => selection !== ""), getSelection: vi.fn(() => selection), clearSelection: vi.fn(),
+      focus: vi.fn(),
+    } as unknown as Terminal;
+    const event = {
+      type: "keydown", key: "c", ctrlKey: true, shiftKey: false, altKey: false, metaKey: false, preventDefault: vi.fn(),
+    };
+    return { backend, term, event };
+  };
+
+  it("Ctrl+C copies: a selection is copied, cleared and the key kept from the shell", async () => {
+    const { backend, term, event } = setup("hello");
+    expect(handleClipboardKey(backend, term, event, "linux", false, true)).toBe(true);
+    expect(event.preventDefault).toHaveBeenCalled();
+    await vi.waitFor(() => expect(term.clearSelection).toHaveBeenCalled());
+    expect(backend.writeClipboard).toHaveBeenCalledWith("hello");
+  });
+
+  it("Ctrl+C copies: without a selection the shell gets the interrupt", () => {
+    const { backend, term, event } = setup("");
+    expect(handleClipboardKey(backend, term, event, "linux", false, true)).toBe(false);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(backend.writeClipboard).not.toHaveBeenCalled();
+  });
+
+  it("With the setting off a selection does not stop the interrupt", () => {
+    const { backend, term, event } = setup("hello");
+    expect(handleClipboardKey(backend, term, event, "linux", false, false)).toBe(false);
+    expect(backend.writeClipboard).not.toHaveBeenCalled();
+  });
+});
