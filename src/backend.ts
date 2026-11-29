@@ -163,6 +163,27 @@ export interface SessionSaving {
   running(id: SessionId): Promise<RunningCommand>;
 }
 
+/** What runs app-wide, for quitting: how many sessions are open and what keeps each busy one busy. */
+export interface BusyEverywhere {
+  open: number;
+  busy: string[];
+}
+
+/**
+ * Asking before closing while programs run, where the backend knows what runs in a session (the Tauri app). A
+ * window's own close and quitting the app wait for this window's answer once it {@link CloseGuarding.listen}s.
+ */
+export interface CloseGuarding {
+  /** What keeps each of sessions `ids` busy, in order: its command line or program's name; null at its shell. */
+  busy(ids: SessionId[]): Promise<(string | null)[]>;
+  /** What keeps every window's busy sessions busy, for quitting. */
+  busyEverywhere(): Promise<BusyEverywhere>;
+  /** From now on this window's close and quitting the app wait for the answer to a `close-confirm` event. */
+  listen(): Promise<void>;
+  /** Answers a `close-confirm` event: this window may close, or the app may quit. */
+  confirmed(kind: "window" | "app"): Promise<void>;
+}
+
 /** The answer to closing settings with unsaved changes: save and close, discard and close, or keep them open. */
 export type UnsavedChoice = "save" | "discard" | "keep";
 
@@ -185,7 +206,8 @@ export interface SettingsWindows {
  * saved, the ask to focus this window's Heynote pane, the Move to Window ▸ choice (the target window's label), a
  * pane arriving from another window, settings this window's settings window previews and that window having closed,
  * the panes that need the user (every window hears these), the ask to focus one of this window's marked panes and
- * `tiili open` asking this window for a pane, and the app ending, which asks this window to save itself.
+ * `tiili open` asking this window for a pane, the app ending, which asks this window to save itself, and closing this
+ * window or quitting, which asks this window whether it may.
  */
 export interface AppEvents {
   clipboard: "copy" | "paste" | "selectAll" | "find" | "findNext" | "findPrevious";
@@ -206,6 +228,7 @@ export interface AppEvents {
   "pane-minimize-request": PaneMinimizeRequest;
   "pane-attention-request": PaneAttentionRequest;
   "session-flush": undefined;
+  "close-confirm": "window" | "app";
 }
 
 /** The system default shell's program name and the installed shells' paths, for the Settings Shell menu. */
@@ -324,6 +347,8 @@ export interface Backend {
   readonly paneControl?: PaneControl;
   /** Saving the window for the next launch; absent where nothing is kept (the dev server). */
   readonly session?: SessionSaving;
+  /** Asking before closing while programs run; absent where nothing knows what runs (the dev server). */
+  readonly closing?: CloseGuarding;
   /** Turning agent integrations on and off; absent where nothing can install them (the dev server). */
   readonly integrations?: Integrations;
 }

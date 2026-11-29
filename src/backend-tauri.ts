@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { message } from "@tauri-apps/plugin-dialog";
 import type { AttentionMark } from "./attention";
-import type { Backend, MenuItem, MovePayload, RunningCommand, UnsavedChoice } from "./backend";
+import type { Backend, BusyEverywhere, MenuItem, MovePayload, RunningCommand, UnsavedChoice } from "./backend";
 import { noteListeners, type NotesChanged } from "./heynoteStore";
 import type { IntegrationOutcome, IntegrationStatus } from "./integrations";
 import { currentPlatform } from "./keymap";
@@ -170,6 +170,12 @@ export function tauriBackend(): Backend {
         if (running.program) result.program = running.program;
         return result;
       },
+    },
+    closing: {
+      busy: (ids) => invoke<(string | null)[]>("pty_busy", { ids }),
+      busyEverywhere: () => invoke<BusyEverywhere>("pty_busy_everywhere"),
+      listen: () => invoke("close_guard_listen"),
+      confirmed: (kind) => invoke("close_confirmed", { kind }),
     },
     integrations: {
       status: () => invoke<IntegrationStatus[]>("integrations_status"),

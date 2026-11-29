@@ -1035,8 +1035,9 @@ html[data-pane-dragging] * {
   color: var(--fg);
 }
 
-/* The close icon right of the Zen toggle: styled like it, but shown only while the pointer is over its pane (or it
-   has keyboard focus), never for the attention dot. */
+/* The close icon at the far right of the title row, set apart from Minimize and Zen by a gap so a click meant for
+   them does not close the pane: styled like them, but shown only while the pointer is over its pane (or it has
+   keyboard focus), never for the attention dot. */
 .pane-close-toggle {
   display: flex;
   flex: none;
@@ -1044,6 +1045,7 @@ html[data-pane-dragging] * {
   justify-content: center;
   width: 20px;
   height: 18px;
+  margin-left: var(--space-3);
   padding: 0;
   border: 0;
   border-radius: var(--radius-control);
@@ -1904,6 +1906,11 @@ dialog.update-dialog {
   line-height: 1.4;
   white-space: pre-wrap;
   user-select: text;
+}
+
+/* Asking before closing while a program runs: "Don't ask again" sits left of Cancel and Close, quieter than them. */
+.close-dialog-never {
+  color: var(--muted);
 }
 
 /* Confirming a link whose scheme tiili doesn't open on its own: the full URI in a sunken block. */

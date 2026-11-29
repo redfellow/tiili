@@ -1,6 +1,7 @@
 import { AttentionGate, type AttentionMark, type AttentionSignal, requestedSignal } from "./attention";
 import type {
   Backend,
+  BusyEverywhere,
   FocusMenuId,
   MenuItem,
   MovePayload,
@@ -13,7 +14,8 @@ import type {
   TabMovePayload,
 } from "./backend";
 import { attachClipboardMenus, handleClipboardKey } from "./clipboard";
-import { confirmCloseTab } from "./closeTabDialog";
+import { confirmClose } from "./closeDialog";
+import { asksBeforeClose, closeWording, type CloseKind } from "./closeGuard";
 import {
   attentionShortcut,
   FIND_MENU_ITEMS,
@@ -64,7 +66,7 @@ import {
   type SavedTab,
   type TabRestore,
 } from "./session";
-import { ctrlCCopies, ctrlVPastes, type Settings } from "./settings";
+import { ctrlCCopies, ctrlVPastes, type ConfirmClose, type Settings } from "./settings";
 import { zoomedSize } from "./responsive";
 import { give, Tab, type Pane, type TabHooks } from "./tab";
 import {
@@ -215,6 +217,7 @@ export class Panes {
     private readonly settings: () => Settings,
     private readonly openSettings: () => void,
     private readonly saveZenWidth: (columns: number) => Promise<void>,
+    private readonly saveConfirmClose: (value: ConfirmClose) => Promise<void>,
   ) {
     this.tabHooks = {
       rendered: () => {
@@ -247,8 +250,9 @@ export class Panes {
 
   /**
    * Sets up the panes in `root`, with the menus and shortcuts that act on them. Every pane is styled by
-   * `settings()`; the settings shortcut and the right-click menu's Settings… item call `openSettings`, and a Zen
-   * edge drag saves the new Zen width through `saveZenWidth`. Shells, clipboard, menus and the window come from
+   * `settings()`; the settings shortcut and the right-click menu's Settings… item call `openSettings`, a Zen
+   * edge drag saves the new Zen width through `saveZenWidth`, and "Don't ask again" in the close dialog saves
+   * Confirm closing as never through `saveConfirmClose`. Shells, clipboard, menus and the window come from
    * `backend`.
    */
   static async create(
@@ -258,8 +262,9 @@ export class Panes {
     settings: () => Settings,
     openSettings: () => void,
     saveZenWidth: (columns: number) => Promise<void>,
+    saveConfirmClose: (value: ConfirmClose) => Promise<void>,
   ): Promise<Panes> {
-    const panes = new Panes(backend, root, platform, settings, openSettings, saveZenWidth);
+    const panes = new Panes(backend, root, platform, settings, openSettings, saveZenWidth, saveConfirmClose);
     await backend.onAppEvent(PANE_CWD_EVENT, (place) => panes.onCwd(place));
     await backend.onAppEvent(PANE_COMMAND_EVENT, (command) => panes.onCommand(command));
     if (backend.attention) {
@@ -327,6 +332,17 @@ export class Panes {
         control.minimized(request.requestId, error).catch((e: unknown) => console.error(e));
       });
       await backend.onAppEvent("pane-attention-request", (request) => panes.attentionRequested(request));
+    }
+    if (backend.closing) {
+      const closing = backend.closing;
+      // Closing this window or quitting waits for this window's answer, asking first when something runs.
+      await backend.onAppEvent("close-confirm", (kind) => {
+        panes
+          .confirmAppClose(kind)
+          .then((close) => (close ? closing.confirmed(kind) : undefined))
+          .catch((error: unknown) => console.error(error));
+      });
+      await closing.listen();
     }
     if (backend.session) {
       // The app is ending or this last window is closing: the latest state and scrollback are saved first.
@@ -500,7 +516,7 @@ export class Panes {
     if (action.type === "new") this.open().catch(report);
     else if (action.type === "heynote") this.openHeynote().catch(report);
     else if (action.type === "close") {
-      if (pane) this.close(pane).catch(report);
+      if (pane) this.requestClose(pane).catch(report);
     } else if (action.type === "newWindow") this.newWindow().catch(report);
     else if (action.type === "moveToNewWindow") this.movePane(undefined).catch(report);
     else this.focus(action.index);
@@ -590,7 +606,7 @@ export class Panes {
         })),
       });
     }
-    items.push({ separator: true }, { label: "Close", action: () => this.close(entry.pane).catch(report) });
+    items.push({ separator: true }, { label: "Close", action: () => this.requestClose(entry.pane).catch(report) });
     return items;
   }
 
@@ -717,16 +733,56 @@ export class Panes {
     await show(event);
   }
 
-  /** Closes tab `index` and its panes, asking first when it holds more than one. */
+  /**
+   * Closes tab `index` and its panes, asking first as Confirm closing says: by default when one of them runs
+   * something or it holds more than one.
+   */
   async closeTab(index: number): Promise<void> {
     const tab = this.tabs[index];
     if (!tab) return;
     const panes = [...tab.panes];
-    if (panes.length > 1 && !(await confirmCloseTab(panes.length))) {
-      this.focusCurrent();
-      return;
-    }
+    if (!(await this.mayClose("tab", panes))) return;
     await Promise.all(panes.map((pane) => this.close(pane)));
+  }
+
+  /** Closes `pane` as the user asked to, by shortcut, icon or menu, asking first as Confirm closing says. */
+  private async requestClose(pane: Pane): Promise<void> {
+    if (await this.mayClose("pane", [pane])) await this.close(pane);
+  }
+
+  /**
+   * Whether `panes` may close as a `kind` close: at once with Confirm closing set to never, else after asking
+   * when {@link asksBeforeClose} says so, naming what still runs in them. "Don't ask again" with Close sets the
+   * setting to never; Cancel gives the focused pane the keyboard back.
+   */
+  private async mayClose(kind: CloseKind, panes: Pane[], everywhere?: BusyEverywhere): Promise<boolean> {
+    const setting = this.settings().behaviour.confirmClose;
+    if (setting === "never") return true;
+    const busy = everywhere?.busy ?? (await this.busyIn(panes));
+    const ask = { kind, panes: everywhere?.open ?? panes.length, busy };
+    if (!asksBeforeClose(setting, ask)) return true;
+    const answer = await confirmClose(closeWording(ask));
+    if (answer.neverAsk) await this.saveConfirmClose("never").catch((error: unknown) => this.report(error));
+    if (!answer.close) this.focusCurrent();
+    return answer.close;
+  }
+
+  /** What keeps each of `panes` that runs something busy; none where the backend cannot tell. */
+  private async busyIn(panes: Pane[]): Promise<string[]> {
+    const ids = panes.flatMap((pane) => (pane.session === undefined ? [] : [pane.session]));
+    if (!this.backend.closing || ids.length === 0) return [];
+    const names = await this.backend.closing.busy(ids).catch((): (string | null)[] => []);
+    return names.filter((name): name is string => name !== null);
+  }
+
+  /**
+   * The app asks whether this window may close (`window`), with every pane in it, or tiili may quit (`app`), with
+   * every window's: resolves true when it may, asking first as Confirm closing says.
+   */
+  private async confirmAppClose(kind: "window" | "app"): Promise<boolean> {
+    if (kind === "window") return this.mayClose("window", this.everyPane());
+    const everywhere = await this.backend.closing?.busyEverywhere().catch(() => undefined);
+    return this.mayClose("app", [], everywhere ?? { open: 1, busy: [] });
   }
 
   /** Takes empty tab `tab` out of the window, showing its neighbour when it was the shown one. The last tab stays. */
@@ -1097,11 +1153,14 @@ export class Panes {
     });
   }
 
-  /** Closes the pane `id` wherever it is, whichever pane has the focus, then refocuses the focused pane. */
+  /**
+   * Closes the pane `id` wherever it is, whichever pane has the focus, asking first as Confirm closing says,
+   * then refocuses the focused pane.
+   */
   private closeById(id: PaneId): void {
     const pane = this.everyPane().find((p) => p.id === id);
     if (!pane) return;
-    this.close(pane).catch((error: unknown) => this.report(error));
+    this.requestClose(pane).catch((error: unknown) => this.report(error));
     this.focusCurrent();
   }
 
@@ -1346,7 +1405,7 @@ export class Panes {
   }
 
   /**
-   * Closes `pane`, shown or minimized, without asking. Focus moves to the pane that takes its place, else the one
+   * Closes `pane`, shown or minimized, without asking (see {@link requestClose}). Focus moves to the pane that takes its place, else the one
    * before. Closing a tab's last pane closes the tab; closing the window's last visible pane brings back the pane
    * minimized last, and closes the window when none is minimized.
    */

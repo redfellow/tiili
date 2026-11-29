@@ -74,11 +74,20 @@ export interface BehaviourSettings {
    */
   ctrlCCopy: CtrlCCopy;
   /**
+   * Whether closing a pane, tab or window, or quitting, asks first: `busy` when a program other than the shell runs
+   * in one of its panes (or a tab holds more than one pane), `always`, or `never`.
+   */
+  confirmClose: ConfirmClose;
+  /**
    * Whether Alt+1–Alt+9 and Alt+arrows focus panes on Windows and Linux; off, they reach the program in the pane, as
    * readline's digit argument or irssi's and WeeChat's window keys. macOS focuses with ⌘1–⌘9 and ⌥⌘+arrow either way.
    */
   altFocusesPanes: boolean;
 }
+
+/** When closing asks first: see {@link BehaviourSettings.confirmClose}. */
+export const CONFIRM_CLOSE = ["busy", "always", "never"] as const;
+export type ConfirmClose = (typeof CONFIRM_CLOSE)[number];
 
 export const CTRL_V_PASTE = ["auto", "on", "off"] as const;
 export type CtrlVPaste = (typeof CTRL_V_PASTE)[number];
@@ -214,7 +223,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tiling: { layout: "grid" },
   responsive: { enabled: true, strength: 0.5 },
   behaviour: { hoverHighlight: true, startupSplash: true, scrollback: 10000, restoreScrollback: true, ctrlVPaste: "auto",
-    ctrlCCopy: "auto", altFocusesPanes: true },
+    ctrlCCopy: "auto", confirmClose: "busy", altFocusesPanes: true },
   zen: { width: 140 },
   inactive: { opacity: 0.82, desaturate: false },
   appIcon: "system",
@@ -317,6 +326,9 @@ export function normalize(value: unknown): Settings {
       ctrlCCopy: CTRL_C_COPY.includes(behaviour.ctrlCCopy as CtrlCCopy)
         ? (behaviour.ctrlCCopy as CtrlCCopy)
         : DEFAULT_SETTINGS.behaviour.ctrlCCopy,
+      confirmClose: CONFIRM_CLOSE.includes(behaviour.confirmClose as ConfirmClose)
+        ? (behaviour.confirmClose as ConfirmClose)
+        : DEFAULT_SETTINGS.behaviour.confirmClose,
       altFocusesPanes:
         typeof behaviour.altFocusesPanes === "boolean"
           ? behaviour.altFocusesPanes

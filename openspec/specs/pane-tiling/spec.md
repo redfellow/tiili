@@ -193,7 +193,7 @@ tiili SHALL open a new window with ⌘N on macOS and Ctrl+Shift+N on Windows and
 - **THEN** a pane opens only in the focused window
 
 ### Requirement: Closing a window
-Closing a window, by its close button or by closing its last pane, SHALL end that window's shells and close only that window. When the last window closes, tiili SHALL quit, on macOS too.
+Closing a window, by its close button or by closing its last pane, SHALL end that window's shells and close only that window; its close button SHALL first ask as Confirm closing says. When the last window closes, tiili SHALL quit, on macOS too.
 
 #### Scenario: Close one of two windows
 - **WHEN** two windows are open and the user closes one
@@ -400,15 +400,72 @@ The pane's right-click menu SHALL offer Move to Tab ▸, listing the window's ot
 - **THEN** a new tab holds that pane alone and the old tab keeps the other
 
 ### Requirement: Pane close icon
-Each pane's title row SHALL have a close icon right of the Zen icon, shown only while the pointer is over the pane, hidden with one pane, with tooltip "Close pane" and the platform's close shortcut. Clicking it SHALL close that pane, whichever pane has focus, and the layout SHALL re-flow.
+Each pane's title row SHALL have a close icon at its right end, set apart from the Minimize and Zen icons by a 12 px gap and at least 20 × 18 px, shown only while the pointer is over the pane, hidden with one pane, with tooltip "Close pane" and the platform's close shortcut. Clicking it SHALL close that pane, asking first as Confirm closing says, whichever pane has focus, and the layout SHALL re-flow.
 
 #### Scenario: Close on hover
 - **WHEN** two panes are open and the pointer is over the first
 - **THEN** the first pane shows the close icon and the second does not
 
 #### Scenario: Closes the clicked pane
-- **WHEN** pane 2 has focus and the user clicks pane 1's close icon
+- **WHEN** pane 2 has focus and the user clicks pane 1's close icon while pane 1 is at its prompt
 - **THEN** pane 1 closes and pane 2 keeps the focus
+
+#### Scenario: Apart from Zen
+- **WHEN** the pointer is over a pane of two
+- **THEN** a 12 px gap separates its close icon from its Zen icon
+
+### Requirement: Confirm closing
+Closing a pane (the close shortcut, its close icon or its badge's Close), a tab (Close Tab or its ✕), a window (its close button) or quitting tiili (⌘Q on macOS) SHALL ask first as the "Confirm closing" setting says: When busy (the default) when one of the panes that close is busy, and for a tab of more than one pane; Always whenever a pane closes with it; Never not at all. Closes tiili makes itself SHALL never ask.
+
+#### Scenario: Close a pane running a build
+- **WHEN** `npm run build` runs in the focused pane and the user presses the close shortcut
+- **THEN** a dialog says "npm run build is still running in this pane." with Cancel focused, and the pane closes only after Close
+
+#### Scenario: Idle pane closes at once
+- **WHEN** the focused pane is at its shell's prompt and the user presses the close shortcut
+- **THEN** the pane closes without asking
+
+#### Scenario: Escape cancels
+- **WHEN** the close dialog shows and the user presses Escape
+- **THEN** the dialog closes, the pane stays and the focused pane has the keyboard
+
+#### Scenario: Don't ask again
+- **WHEN** the user ticks "Don't ask again" and chooses Close
+- **THEN** the pane closes and Confirm closing is saved as Never, so the next close does not ask
+
+#### Scenario: Close a window with an agent running
+- **WHEN** `claude` runs in one pane of a window and the user clicks the window's close button
+- **THEN** a dialog says "claude is still running in this window." and the window closes only after Close Window
+
+#### Scenario: Quit with a server running
+- **WHEN** `npm run dev` runs in a pane of any window and the user presses ⌘Q
+- **THEN** the focused window comes forward with "Quit tiili?" naming `npm run dev`, and tiili quits only after Quit
+
+#### Scenario: tiili's own closes
+- **WHEN** a busy pane is closed by `tiili close`, moved to another window, or its window closes because its last pane went
+- **THEN** nothing asks
+
+#### Scenario: Never asks
+- **WHEN** Confirm closing is Never and the user closes a tab whose two panes run builds
+- **THEN** the tab closes without asking
+
+### Requirement: Busy panes
+A pane SHALL be busy while a program other than its shell runs in it, coding agents included: on macOS and Linux while a process group other than the shell's is in front of its terminal; on Windows while its shell's integration reports a command line or a program its shell started still runs. A pane started with a program of its own (`tiili open -- claude`) SHALL be busy while that program runs. A busy pane SHALL be named by the command line its shell reported, else by its program's name.
+
+#### Scenario: Back at the prompt
+- **WHEN** `sleep 30` runs in a pane and the user interrupts it
+- **THEN** the pane is no longer busy
+
+#### Scenario: Agent pane
+- **WHEN** a pane was opened with `tiili open -- claude`
+- **THEN** it is busy, named `claude`, until claude exits
+
+### Requirement: Close dialog
+The question before closing SHALL be one dialog titled for what closes ("Close this pane?", "Close this tab?", "Close this window?", "Quit tiili?"). It SHALL name what runs and say which panes and shells end. It SHALL have Cancel, which has the focus and which Escape chooses, a Close button named for what closes, and a "Don't ask again" box that, with Close, sets Confirm closing to Never. Cancel SHALL leave everything open.
+
+#### Scenario: Several programs
+- **WHEN** `make` and `npm run dev` run in a window's panes and the user closes it
+- **THEN** the dialog says "make and npm run dev are still running in this window."
 
 #### Scenario: One pane
 - **WHEN** only one pane is open

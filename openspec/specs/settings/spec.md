@@ -159,7 +159,7 @@ The settings dialogue SHALL show seven tabs, Style, Typography, Panes, Keyboard,
 - **THEN** the Style tab is selected
 
 ### Requirement: Settings tab contents
-Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Tiling and Panes. Keyboard SHALL hold Clipboard, and Pane focus on Windows and Linux. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
+Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Tiling and Panes (Responsive text, Hover, Confirm closing, Scrollback lines, Zen width). Keyboard SHALL hold Clipboard, and Pane focus on Windows and Linux. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
 
 #### Scenario: Panes tab sections
 - **WHEN** the user opens the Panes tab
@@ -376,6 +376,13 @@ The Panes tab's Panes section SHALL have a "Scrollback lines" number field, defa
 #### Scenario: Move a full scrollback
 - **WHEN** a pane with 100 000 lines of scrollback is moved to another window
 - **THEN** all its lines arrive in the new window
+
+### Requirement: Confirm closing setting
+The Panes tab's Panes section SHALL have a "Confirm closing" row choosing When busy (default), Always or Never, saved with the settings and applied in every window; it decides when closing a pane, tab or window or quitting asks first (see pane-tiling's Confirm closing). A missing or invalid saved value SHALL fall back to When busy.
+
+#### Scenario: Invalid saved choice
+- **WHEN** the settings file has a Confirm closing of `"sometimes"`
+- **THEN** it is When busy and the other settings load
 
 ### Requirement: Zen width setting
 The Panes tab's Panes section SHALL have a "Zen width" field in columns, default 140, range 80–400, saved with the settings and applied in every window. A missing or invalid saved value SHALL fall back to 140; an out-of-range value SHALL clamp.
