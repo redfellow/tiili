@@ -6,11 +6,14 @@ Let people find tiili's features and their keys inside the app, on every platfor
 ## Requirements
 
 ### Requirement: Keyboard Shortcuts sheet
-⌘/ on macOS and Ctrl+Shift+/ on Windows and Linux SHALL open a Keyboard Shortcuts sheet, made from the same shortcut list as the README tables, showing the current platform's keys grouped as Panes, Focus, Tabs, Layout, Clipboard and find, View, and Window and app. The same key SHALL close it, as SHALL Escape and its Close button; closing it SHALL give the keyboard back to the focused pane. It SHALL also open from the top bar's Keyboard shortcuts button, the pane's right-click menu and, on macOS, Help › Keyboard Shortcuts. Typing SHALL filter its rows by label, group or keys; the list SHALL scroll, and Tab SHALL stay inside the sheet while it is open. Plain Ctrl+/ SHALL stay with the shell. No key of the shortcut SHALL reach the shell.
+⌘/ on macOS and Ctrl+Shift+/ on Windows and Linux SHALL open a Keyboard Shortcuts sheet, made from the same shortcut list as the README tables, showing the current platform's keys grouped as Panes, Focus, Tabs, Layout, Clipboard and find, View, and Window and app. Plain Ctrl+/ SHALL stay with the shell, and no key of the shortcut SHALL reach the shell.
 
 #### Scenario: Open and close
 - **WHEN** the user presses ⌘/ (Ctrl+Shift+/ on Windows and Linux) in a pane, then Escape
 - **THEN** the sheet opens with its filter focused, then closes and the pane has the keyboard again
+
+### Requirement: Keyboard Shortcuts sheet use
+The same key SHALL close the sheet, as SHALL Escape and its Close button; closing it SHALL give the keyboard back to the focused pane. It SHALL also open from the top bar's Keyboard shortcuts button, the pane's right-click menu and, on macOS, Help › Keyboard Shortcuts. Typing SHALL filter its rows by label, group or keys; the list SHALL scroll, and Tab SHALL stay inside the sheet while it is open.
 
 #### Scenario: Filter by typing
 - **WHEN** the sheet is open and the user types "minimize"
@@ -36,7 +39,14 @@ Right-clicking a terminal pane SHALL show, after any link items: Copy, Paste and
 - **THEN** the menu has no Zen Mode or Minimize Pane item
 
 ### Requirement: macOS menu bar
-On macOS the menu bar SHALL hold the app menu, Shell, Edit, View, Window and Help menus. Shell SHALL hold New Window, Move to New Window, Move to Window ▸, New Pane, Close Pane, Open Heynote, the focus items with Focus the Pane That Needs You, Move Pane ▸ (Left, Right, Up, Down), Minimize Pane, Restore Last Minimized Pane and the tab items. View SHALL hold Zen Mode, Larger Text, Smaller Text, Reset Text Size and Reset Layout. Help SHALL hold Keyboard Shortcuts, tiili Website and Release Notes, the last two opening the project site and the releases page in the browser. Each item SHALL show the same keys as the keymap.
+On macOS the menu bar SHALL hold the app menu, Shell, Edit, View, Window and Help menus. Shell SHALL hold New Window, Move to New Window, Move to Window ▸, New Pane, Close Pane, Open Heynote, the focus items with Focus the Pane That Needs You, Move Pane ▸ (Left, Right, Up, Down), Minimize Pane, Restore Last Minimized Pane and the tab items.
+
+#### Scenario: Shell menu
+- **WHEN** the user opens the Shell menu on macOS
+- **THEN** it lists the pane, focus, minimize and tab items, each with the keymap's keys
+
+### Requirement: macOS View and Help menus
+The View menu SHALL hold Zen Mode, Larger Text, Smaller Text, Reset Text Size and Reset Layout. The Help menu SHALL hold Keyboard Shortcuts, tiili Website and Release Notes, the last two opening the project site and the releases page in the browser. Each item SHALL show the same keys as the keymap.
 
 #### Scenario: View menu
 - **WHEN** the user chooses View › Reset Layout
