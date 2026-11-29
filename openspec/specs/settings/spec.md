@@ -159,7 +159,7 @@ The settings dialogue SHALL show seven tabs, Style, Typography, Panes, Keyboard,
 - **THEN** the Style tab is selected
 
 ### Requirement: Settings tab contents
-Style SHALL hold Theme, Prompt and Terminal (Cursor, Inactive panes and, on macOS, Dock icon). Typography SHALL hold Font, with the family list beside Size, Weight, Bold weight, Line height, Letter spacing and Ligatures ("Use ligatures"). Panes SHALL hold Tiling and Panes (Responsive text, Hover, Scrollback lines, Zen width). Keyboard SHALL hold Clipboard: Paste and Copy on Windows and Linux, and on macOS a line saying ⌘C copies, ⌘V pastes and Ctrl+C and Ctrl+V go to the program in the pane. Notifications SHALL hold Attention (Notify, the app icon's badge and bounce or flash, Claude Code). General SHALL hold Shell (Shell) and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
+Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Tiling and Panes. Keyboard SHALL hold Clipboard. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
 
 #### Scenario: Panes tab sections
 - **WHEN** the user opens the Panes tab
@@ -396,11 +396,15 @@ When the previewed settings differ from the saved ones, or an Integrations check
 - **THEN** the settings window closes without asking and nothing is saved
 
 ### Requirement: Shell choice
-The General tab's Shell section SHALL offer a Shell menu of System default (naming the default shell), the shells installed on this machine (`/etc/shells` on macOS and Linux; Windows PowerShell, PowerShell 7 when on `PATH`, and Command Prompt on Windows) and Other…, which shows a field for a shell's path with an example for the platform as its placeholder (`/opt/homebrew/bin/nu` on macOS, `/usr/bin/fish` on Linux, `C:\Program Files\PowerShell\7\pwsh.exe` on Windows). System default SHALL be the default; a wrong-typed saved value SHALL load as System default. The choice SHALL apply to panes opened after Save; open panes keep their shell.
+The General tab's Shell section SHALL offer a Shell menu of System default (naming the default shell), the shells installed on this machine and Other…, which shows a field for a shell's path with a platform example as its placeholder. System default SHALL be the default; a wrong-typed saved value SHALL load as System default. The choice SHALL apply to panes opened after Save; open panes keep their shell.
 
 #### Scenario: System default by default
 - **WHEN** tiili starts with no saved settings on a machine whose default shell is fish
 - **THEN** the Shell menu shows `System default (fish)` and new panes run fish
+
+#### Scenario: Installed shells per platform
+- **WHEN** the Shell menu is built
+- **THEN** installed shells come from `/etc/shells` on macOS and Linux, and on Windows are Windows PowerShell, PowerShell 7 when on `PATH`, and Command Prompt
 
 #### Scenario: Installed shells listed
 - **WHEN** `/etc/shells` lists `/bin/bash`, `/usr/bin/zsh` and `/usr/bin/fish` and the user opens the Shell menu
@@ -419,7 +423,11 @@ The General tab's Shell section SHALL offer a Shell menu of System default (nami
 - **THEN** the restored panes and new panes run zsh
 
 ### Requirement: Shell path check
-The path typed after Other… SHALL be checked when its field is left and on Save. On macOS and Linux it SHALL be a full path (`~/` counting from the home folder) to a file this user may run; on Windows, quotes round it SHALL be dropped, `.exe` SHALL be tried after a name without an extension, and a bare name SHALL be looked up on `PATH`. A path that fails SHALL show why in plain words under the field. Save SHALL NOT write a new path that fails: it SHALL stay open on the General tab with the problem shown and a footer line asking to fix the path or choose another shell. A saved path that stopped working SHALL show its problem when the settings open but SHALL NOT stop other settings being saved; new panes then start the system default.
+The path typed after Other… SHALL be checked when its field is left and on Save, and a path that fails SHALL show why in plain words under the field. Save SHALL NOT write a new path that fails: it SHALL stay open on the General tab with the problem shown and a footer line asking to fix the path or choose another shell. A saved path that stopped working SHALL show its problem when the settings open but SHALL NOT stop other settings being saved; new panes then start the system default.
+
+#### Scenario: Path rules per platform
+- **WHEN** the path is checked
+- **THEN** on macOS and Linux it must be a full path (`~/` counting from the home folder) to a file this user may run; on Windows quotes round it are dropped, `.exe` is tried after a name without an extension, and a bare name is looked up on `PATH`
 
 #### Scenario: Wrong path is not saved
 - **WHEN** the user chooses Other…, types `/opt/homebrew/bin/nux`, which does not exist, and presses Save
