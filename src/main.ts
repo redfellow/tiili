@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { loadBackend, selectBackend, type Backend } from "./backend";
 import { currentPlatform } from "./keymap";
 import { Panes } from "./panes";
-import { normalize, type Settings } from "./settings";
+import { normalize, type ConfirmClose, type Settings } from "./settings";
 import { createSettingsDialog, mountSettingsPage, type SettingsDialog } from "./settingsDialog";
 import { same } from "./settingsSession";
 import { applyTheme, themeKindSource, type TiiliTheme } from "./themes";
@@ -180,7 +180,15 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
     adoptSettings(next);
     await apply({ ...settings, zen: { ...settings.zen, width } });
   };
-  const panes = await Panes.create(backend, root, platform, () => settings, openSettings, saveZenWidth);
+  // "Don't ask again" in the close dialog: saved like the Zen width, on top of the settings last saved.
+  const saveConfirmClose = async (confirmClose: ConfirmClose) => {
+    const next: Settings = { ...saved, behaviour: { ...saved.behaviour, confirmClose } };
+    await backend.saveSettings(next);
+    adoptSettings(next);
+    await apply({ ...settings, behaviour: { ...settings.behaviour, confirmClose } });
+  };
+  const panes = await Panes.create(backend, root, platform, () => settings, openSettings, saveZenWidth,
+    saveConfirmClose);
   const report = (error: unknown) => console.error(error);
   // The shells paste in the selection's colour of the theme shown here, not in reverse video's block of text colour.
   const highlightShells = (theme: ITheme) => {

@@ -70,7 +70,7 @@ Each tab SHALL show a close ✕ while the pointer or keyboard is on it; clicking
 - **THEN** the keyboard moves to the third tab, which is then shown with its focused pane taking the keyboard
 
 ### Requirement: Tab menu
-Right-clicking a tab SHALL open a menu with Rename…, Pop Out and Close Tab. Rename SHALL set a lasting name; an empty name SHALL restore the automatic label. Pop Out SHALL move the whole tab, layout, panes and sessions, to a new window, and SHALL do nothing for a window's only tab. Close Tab SHALL ask first when the tab holds more than one pane.
+Right-clicking a tab SHALL open a menu with Rename…, Pop Out and Close Tab. Rename SHALL set a lasting name; an empty name SHALL restore the automatic label. Pop Out SHALL move the whole tab, layout, panes and sessions, to a new window, and SHALL do nothing for a window's only tab. Close Tab SHALL ask first as Confirm closing says (see pane-tiling).
 
 #### Scenario: Pop Out
 - **WHEN** a window has two tabs and the user chooses Pop Out on one with three panes
@@ -83,3 +83,7 @@ Right-clicking a tab SHALL open a menu with Rename…, Pop Out and Close Tab. Re
 #### Scenario: Close a busy tab
 - **WHEN** the user chooses Close Tab on a tab with two panes
 - **THEN** tiili asks first and closes both panes only when confirmed
+
+#### Scenario: Close a tab with a build running
+- **WHEN** `make` runs in one of a tab's two panes and the user chooses Close Tab
+- **THEN** one question says "make is still running in this tab." and that its 2 panes close

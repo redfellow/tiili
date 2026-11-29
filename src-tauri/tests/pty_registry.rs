@@ -440,3 +440,74 @@ fn command_found_on_the_callers_path_runs_with_the_variables_and_its_exit_is_rep
     assert_eq!(exit_rx.recv_timeout(TIMEOUT), Ok((id, 3)));
     let _ = std::fs::remove_dir_all(&tools);
 }
+
+/// Polls `check` until it is true or the timeout passes.
+#[cfg(unix)]
+fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
+        if check() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    check()
+}
+
+/// Busy pane: a pane is busy while a program other than its shell is in front, named by what runs, and idle again
+/// once it is back at its prompt; a pane started with a program of its own is busy while that program runs.
+#[cfg(unix)]
+#[test]
+#[ignore = "host: needs a pseudo-terminal, which the sandbox refuses; the cargo-test-host release check runs it"]
+fn busy_follows_the_program_in_front() {
+    let registry = SessionRegistry::new();
+    let (tx, rx) = mpsc::channel();
+    let mut out = Outputs {
+        rx,
+        seen: HashMap::new(),
+    };
+    let id = spawn(&registry, &tx, None);
+    registry.write(id, b"echo tiili-ready\r").expect("write");
+    assert!(out.wait_for(id, "\ntiili-ready"), "shell never answered");
+    assert_eq!(registry.busy(id), None, "a shell at its prompt is idle");
+
+    registry.write(id, b"sleep 30\r").expect("write");
+    assert!(
+        eventually(|| registry.busy(id).is_some_and(|name| name.contains("sleep"))),
+        "a running sleep is busy, named by what runs: {:?}",
+        registry.busy(id)
+    );
+    registry.write(id, b"\x03").expect("interrupt");
+    assert!(
+        eventually(|| registry.busy(id).is_none()),
+        "back at the prompt is idle"
+    );
+
+    let command = PaneCommand {
+        argv: vec!["sleep".into(), "30".into()],
+        path: None,
+    };
+    let launched = registry
+        .spawn_tracked(
+            None,
+            "off",
+            None,
+            Some(&command),
+            24,
+            80,
+            Box::new(|_, _| {}),
+            None,
+            None,
+            Box::new(|_, _| {}),
+        )
+        .expect("command starts");
+    assert_eq!(registry.busy(launched).as_deref(), Some("sleep 30"));
+    assert!(registry.ids().contains(&launched) && registry.ids().contains(&id));
+    registry.close(launched).expect("close");
+    assert_eq!(
+        registry.busy(launched),
+        None,
+        "a closed session is not busy"
+    );
+    registry.close(id).expect("close");
+}

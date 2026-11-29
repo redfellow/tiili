@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod claude_hook;
 pub mod claude_skill;
 pub mod cli;
+mod close_guard;
 pub mod command;
 pub mod control;
 mod control_app;
@@ -666,6 +667,7 @@ pub fn run() {
         .manage(control_app::ControlState::default())
         .manage(control_app::PaneOrders::default())
         .manage(session_app::SessionState::default())
+        .manage(close_guard::CloseGuard::default())
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::ThemeChanged(_) => app_icon::apply(window.app_handle()),
             tauri::WindowEvent::Focused(true) => {
@@ -680,10 +682,18 @@ pub fn run() {
                 session_app::record_geometry(window);
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                session_app::close_requested(window, api);
+                // The frontend first says whether the window may close while its panes run something.
+                if close_guard::close_requested(window) {
+                    api.prevent_close();
+                } else {
+                    session_app::close_requested(window, api);
+                }
             }
             // Tauri quits once the last window is gone, on macOS too.
             tauri::WindowEvent::Destroyed => {
+                window
+                    .state::<close_guard::CloseGuard>()
+                    .forget(window.label());
                 session_app::window_destroyed(window.app_handle(), window.label());
                 window_destroyed(window.app_handle(), window.label());
             }
@@ -764,6 +774,10 @@ pub fn run() {
             pty_ack,
             pty_cwd,
             pty_running,
+            close_guard::pty_busy,
+            close_guard::pty_busy_everywhere,
+            close_guard::close_guard_listen,
+            close_guard::close_confirmed,
             pty_set_prompt,
             pty_set_highlight,
             shells_installed,
@@ -809,8 +823,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tiili")
         .run(|app, event| match event {
-            tauri::RunEvent::ExitRequested { api, .. } => {
-                if session_app::exit_requested(app) {
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                // A window's frontend first says whether tiili may quit while panes run something.
+                if close_guard::exit_requested(app, code) || session_app::exit_requested(app) {
                     api.prevent_exit();
                 }
             }

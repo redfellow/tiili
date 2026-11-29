@@ -73,7 +73,16 @@ export interface BehaviourSettings {
    * with ⌘C and leaves Ctrl+C to the shell either way.
    */
   ctrlCCopy: CtrlCCopy;
+  /**
+   * Whether closing a pane, tab or window, or quitting, asks first: `busy` when a program other than the shell runs
+   * in one of its panes (or a tab holds more than one pane), `always`, or `never`.
+   */
+  confirmClose: ConfirmClose;
 }
+
+/** When closing asks first: see {@link BehaviourSettings.confirmClose}. */
+export const CONFIRM_CLOSE = ["busy", "always", "never"] as const;
+export type ConfirmClose = (typeof CONFIRM_CLOSE)[number];
 
 export const CTRL_V_PASTE = ["auto", "on", "off"] as const;
 export type CtrlVPaste = (typeof CTRL_V_PASTE)[number];
@@ -209,7 +218,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tiling: { layout: "grid" },
   responsive: { enabled: true, strength: 0.5 },
   behaviour: { hoverHighlight: true, startupSplash: true, scrollback: 10000, restoreScrollback: true, ctrlVPaste: "auto",
-    ctrlCCopy: "auto" },
+    ctrlCCopy: "auto", confirmClose: "busy" },
   zen: { width: 140 },
   inactive: { opacity: 0.82, desaturate: false },
   appIcon: "system",
@@ -312,6 +321,9 @@ export function normalize(value: unknown): Settings {
       ctrlCCopy: CTRL_C_COPY.includes(behaviour.ctrlCCopy as CtrlCCopy)
         ? (behaviour.ctrlCCopy as CtrlCCopy)
         : DEFAULT_SETTINGS.behaviour.ctrlCCopy,
+      confirmClose: CONFIRM_CLOSE.includes(behaviour.confirmClose as ConfirmClose)
+        ? (behaviour.confirmClose as ConfirmClose)
+        : DEFAULT_SETTINGS.behaviour.confirmClose,
     },
     zen: { width: number(zen.width, DEFAULT_SETTINGS.zen.width, ZEN_WIDTH_RANGE) },
     inactive: {

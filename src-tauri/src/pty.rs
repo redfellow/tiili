@@ -42,11 +42,17 @@ impl ForegroundReader {
     /// The pseudo-terminal's foreground process group and its leader's name, where the platform
     /// can read them (macOS and Linux) and the shell still runs.
     pub fn read(&self) -> Option<Foreground> {
+        let pgid = self.pgid()?;
+        let name = crate::command::process_name(pgid)?;
+        Some(Foreground { pgid, name })
+    }
+
+    /// The pseudo-terminal's foreground process group, where the platform can read it (macOS and Linux) and the
+    /// shell still runs; known even when its leader's name is not.
+    pub fn pgid(&self) -> Option<i32> {
         #[cfg(unix)]
         {
-            let pgid = self.0.lock().ok()?.as_ref()?.process_group_leader()?;
-            let name = crate::command::process_name(pgid)?;
-            Some(Foreground { pgid, name })
+            self.0.lock().ok()?.as_ref()?.process_group_leader()
         }
         #[cfg(not(unix))]
         {
@@ -497,6 +503,9 @@ pub struct SessionRegistry {
     sessions: Mutex<HashMap<SessionId, PtySession>>,
     /// The command line each session's shell reported running, by session.
     lines: Mutex<HashMap<SessionId, Arc<Mutex<CommandLineScanner>>>>,
+    /// What each session started with a program of its own instead of a shell runs, by session (see
+    /// [`crate::working::launched_name`]).
+    launched: Mutex<HashMap<SessionId, String>>,
     control: OnceLock<ControlEnv>,
     /// The user's own folder restored history lines are handed to shells in; none are handed over until it is set.
     history_dir: OnceLock<PathBuf>,
@@ -722,6 +731,9 @@ impl SessionRegistry {
         }
         poll(ticks, alive)?;
         self.lines.lock().map_err(to_io)?.insert(id, lines);
+        if let Some(name) = command.and_then(|c| crate::working::launched_name(&c.argv)) {
+            self.launched.lock().map_err(to_io)?.insert(id, name);
+        }
         self.sessions.lock().map_err(to_io)?.insert(id, session);
         Ok(id)
     }
@@ -748,6 +760,7 @@ impl SessionRegistry {
     /// Removes session `id`, killing its shell if it still runs. Closing an unknown id does nothing.
     pub fn close(&self, id: SessionId) -> io::Result<()> {
         self.lines.lock().map_err(to_io)?.remove(&id);
+        self.launched.lock().map_err(to_io)?.remove(&id);
         let removed = self.sessions.lock().map_err(to_io)?.remove(&id);
         // Dropped outside the lock: killing the shell must not hold up the other sessions.
         drop(removed);
@@ -772,6 +785,38 @@ impl SessionRegistry {
                 .map(|f| f.name);
             Ok(Running { command, program })
         })
+    }
+
+    /// What keeps session `id` busy, named for the close dialog, or `None` when it is at its shell, has exited or is
+    /// unknown (see [`crate::working::busy`]). On macOS and Linux that is a process group other than the shell's in
+    /// front of the pseudo-terminal, even one whose name cannot be read. On Windows, where the foreground cannot be
+    /// read, it is a command line the shell's integration reported or a program the shell started that still runs.
+    pub fn busy(&self, id: SessionId) -> Option<String> {
+        let mut running = self.running(id).ok()?;
+        let (pid, in_front) = self
+            .with(id, |s| Ok((s.pid(), s.foreground_reader().pgid())))
+            .ok()?;
+        let pid = pid?;
+        let launched = self.launched.lock().ok()?.get(&id).cloned();
+        if cfg!(unix) && running.program.is_none() {
+            let shell = i32::try_from(pid).ok();
+            if in_front.is_some_and(|pgid| Some(pgid) != shell) {
+                running.program = Some("a program".to_string());
+            }
+        }
+        #[cfg(windows)]
+        if running.program.is_none() {
+            running.program = crate::working::shell_child(pid);
+        }
+        crate::working::busy(launched.as_deref(), &running, cfg!(unix))
+    }
+
+    /// Every open session's id.
+    pub fn ids(&self) -> Vec<SessionId> {
+        self.sessions
+            .lock()
+            .map(|s| s.keys().copied().collect())
+            .unwrap_or_default()
     }
 
     /// The working directory of session `id`'s shell, where the platform can read it.

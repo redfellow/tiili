@@ -7,7 +7,7 @@ import {
 import { TILING_MODES, type TilingMode } from "./layout";
 import { MIN_RESPONSIVE_LINE_HEIGHT, MIN_RESPONSIVE_SIZE, RESPONSIVE_STRENGTH } from "./responsive";
 import {
-  APP_ICONS, type AppIcon, BOUNCE_MODES, type BounceMode, CURSOR_STYLES, ctrlCCopies, ctrlCCopyFor, ctrlVPasteFor, ctrlVPastes, type CursorStyle,
+  APP_ICONS, type AppIcon, BOUNCE_MODES, type BounceMode, CONFIRM_CLOSE, type ConfirmClose, CURSOR_STYLES, ctrlCCopies, ctrlCCopyFor, ctrlVPasteFor, ctrlVPastes, type CursorStyle,
   DEFAULT_FONT_FAMILY, DEFAULT_SETTINGS, FONT_RANGES, fontFamilyList, INACTIVE_OPACITY, normalize, NOTIFY_MODES,
   type NotifyMode,
   type PromptId, SCROLLBACK_RANGE, type Settings, ZEN_WIDTH_RANGE,
@@ -279,6 +279,7 @@ const NOTIFY_LABELS: Record<NotifyMode, string> = {
   messages: "Messages", messagesAndBells: "Messages and bells", off: "Off",
 };
 const BOUNCE_LABELS: Record<BounceMode, string> = { once: "Once", untilReturn: "Until I return", never: "Never" };
+const CONFIRM_CLOSE_LABELS: Record<ConfirmClose, string> = { busy: "When busy", always: "Always", never: "Never" };
 /** Where each platform shows the app icon, and what its icon does to ask for attention. */
 const APP_ICON_PLACES: Record<Platform, { place: string; asks: string }> = {
   macos: { place: "Dock", asks: "Bounce" },
@@ -698,6 +699,8 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const notify = segmented("Notify", NOTIFY_MODES.map((value) => ({ value, label: NOTIFY_LABELS[value] })), changed);
   const badge = element("input", { type: "checkbox", name: "attentionBadge" });
   const bounce = segmented(asks, BOUNCE_MODES.map((value) => ({ value, label: BOUNCE_LABELS[value] })), changed);
+  const confirmClose = segmented("Confirm closing",
+    CONFIRM_CLOSE.map((value) => ({ value, label: CONFIRM_CLOSE_LABELS[value] })), changed);
   // Errors show in the footer, beside Cancel and Save, wherever the body is scrolled; the raw error is its tooltip.
   const status = element("p", { className: "settings-status" });
   status.setAttribute("role", "status");
@@ -880,6 +883,11 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
           `to ${MIN_RESPONSIVE_SIZE} px and a line height of ${MIN_RESPONSIVE_LINE_HEIGHT}. Higher strength shrinks ` +
           "faster.")),
       row("Hover", check(hoverHighlight, "Highlight the terminal under the mouse")),
+      row("Confirm closing", confirmClose.el,
+        infoButton("Confirm closing",
+          "Before closing a pane, tab or window, or quitting tiili, ask first: when a program other than the shell " +
+          "is running in it (a build, a server or a coding agent) or a tab holds more than one pane, always, or " +
+          "never. \"Don't ask again\" in that question sets this to Never.")),
       row("Scrollback lines", scrollback),
       row("Zen width", zenWidth, element("span", { className: "settings-row-sub" }, "columns"),
         infoButton("Zen width",
@@ -1103,6 +1111,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     restoreScrollback.checked = settings.behaviour.restoreScrollback;
     ctrlVPaste.checked = ctrlVPastes(settings.behaviour.ctrlVPaste, options.platform);
     ctrlCCopy.checked = ctrlCCopies(settings.behaviour.ctrlCCopy, options.platform);
+    confirmClose.set(settings.behaviour.confirmClose);
     zenWidth.value = String(settings.zen.width);
     updatesAuto.checked = settings.updates.autoCheck;
     appIcon.set(settings.appIcon);
@@ -1139,6 +1148,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       restoreScrollback: restoreScrollback.checked,
       ctrlVPaste: ctrlVPasteFor(ctrlVPaste.checked, options.platform),
       ctrlCCopy: ctrlCCopyFor(ctrlCCopy.checked, options.platform),
+      confirmClose: confirmClose.value(),
     },
     zen: { width: zenWidth.valueAsNumber },
     inactive: { opacity: inactiveOpacity.input.valueAsNumber, desaturate: inactiveDesaturate.checked },
