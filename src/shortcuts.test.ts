@@ -4,6 +4,7 @@ import {
   attentionShortcut,
   clipboardAction,
   findAction,
+  focusAction,
   layoutAction,
   minimizeAction,
   paneAction,
@@ -23,12 +24,15 @@ import { SHORTCUTS, type ChordSpec, type Modifier, type ShortcutAction } from ".
 function keymapAction(event: KeyChord, platform: Platform): ShortcutAction | null {
   const layout = layoutAction(event, platform);
   if (layout) return layout === "reset" ? "layout:reset" : "layout:move";
+  const focus = focusAction(event, platform);
+  if (focus) return typeof focus === "string" ? `focus:${focus}` : "focus:direction";
   const tab = tabAction(event, platform);
   if (tab) return `tab:${tab}`;
   if (attentionShortcut(event, platform)) return "attention:next";
   if (settingsShortcut(event, platform)) return "settings";
   if (zenAction(event, platform)) return "zen";
-  if (minimizeAction(event, platform)) return "minimize:pane";
+  const minimize = minimizeAction(event, platform);
+  if (minimize) return minimize === "minimize" ? "minimize:pane" : "minimize:restore";
   const pane = paneAction(event, platform);
   if (pane) return `pane:${pane.type}`;
   const zoom = zoomAction(event, platform);

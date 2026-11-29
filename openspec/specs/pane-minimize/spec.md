@@ -23,7 +23,7 @@ Each pane's title row SHALL have a Minimize icon left of the Zen icon, so the or
 - **THEN** that pane shows no Minimize icon
 
 ### Requirement: Minimize shortcut
-⇧⌘M on macOS and Ctrl+Shift+M on Windows and Linux SHALL minimize the focused pane unless it is its tab's only visible pane. The shortcut SHALL never reach the shell. ⌘M SHALL stay the system's window minimize.
+⇧⌘M on macOS and Ctrl+Shift+M on Windows and Linux SHALL minimize the focused pane unless it is its tab's only visible pane. On macOS it SHALL be the Shell menu's Minimize Pane. The shortcut SHALL never reach the shell. ⌘M SHALL stay the system's window minimize.
 
 #### Scenario: Shortcut minimizes
 - **WHEN** two panes are open on Linux and the user presses Ctrl+Shift+M
@@ -32,6 +32,17 @@ Each pane's title row SHALL have a Minimize icon left of the Zen icon, so the or
 #### Scenario: Only pane
 - **WHEN** one pane is visible and the user presses ⇧⌘M
 - **THEN** nothing is minimized and the shell receives nothing
+
+### Requirement: Restore shortcut
+⌥⇧⌘M on macOS and Ctrl+Alt+Shift+M on Windows and Linux SHALL restore the window's pane minimized last, as clicking its badge does: in its own tab, which is shown, with the focus. With no pane minimized nothing SHALL change. On macOS it SHALL be the Shell menu's Restore Last Minimized Pane. The shortcut SHALL never reach the shell.
+
+#### Scenario: Restore shortcut
+- **WHEN** panes 2 and then 3 of three are minimized and the user presses ⌥⇧⌘M
+- **THEN** pane 3 comes back in its place with the focus, and pane 2 stays minimized
+
+#### Scenario: Nothing minimized
+- **WHEN** no pane is minimized and the user presses Ctrl+Alt+Shift+M on Linux
+- **THEN** nothing changes and the shell receives nothing
 
 ### Requirement: Minimized panes keep running
 Minimizing a pane SHALL take it out of its tab's grid, which SHALL re-flow as if the pane had closed, and focus SHALL move as on close. The pane's shell and program SHALL keep running, and its PTY SHALL keep its last size until restore, when it refits once.
