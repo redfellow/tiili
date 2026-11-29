@@ -13,11 +13,15 @@ The tiili window SHALL show a top bar above the panes. On macOS it SHALL sit in 
 - **THEN** the top bar is shown across the top and the pane grid fills the space below it
 
 ### Requirement: Top bar buttons
-The right-hand side of the top bar SHALL hold, in order, New pane, Heynote, Reset layout and Settings buttons. Each SHALL do the same as its shortcut, if it has one, return keyboard focus to the focused pane, and show a popover tooltip with its name, and the platform's shortcut where there is one, as soon as the pointer is over it.
+The right-hand side of the top bar SHALL hold, in order, New pane, New tab, Heynote, Reset layout and Settings buttons. Each SHALL do the same as its shortcut, if it has one, return keyboard focus to the focused pane, and show a popover tooltip with its name, and the platform's shortcut where there is one, as soon as the pointer is over it.
 
 #### Scenario: New pane button
 - **WHEN** the user clicks New pane
 - **THEN** a new focused pane opens, as with the new-terminal shortcut
+
+#### Scenario: New tab button
+- **WHEN** a window has one tab and the user clicks New tab
+- **THEN** a new tab opens beside it with one pane, as with the new-tab shortcut, and the tab strip shows both tabs
 
 #### Scenario: Heynote button
 - **WHEN** the user clicks Heynote
@@ -49,6 +53,21 @@ While a window has two or more tabs, the top bar SHALL show a tab strip on its l
 #### Scenario: Reorder
 - **WHEN** the user drags the second tab before the first
 - **THEN** the strip order and `tiili list` order follow
+
+### Requirement: Tab strip controls
+Each tab SHALL show a close ✕ while the pointer or keyboard is on it; clicking it SHALL close the tab as Close Tab does. Double-clicking a tab SHALL rename it as Rename… does. The strip SHALL be a tab list with each tab a tab, the shown one selected, and one keyboard stop: the arrow keys, Home and End SHALL move the keyboard between tabs, Enter or Space SHALL show a tab, Delete SHALL close it and Escape SHALL return to the focused pane.
+
+#### Scenario: Close from the strip
+- **WHEN** the pointer is over a background tab with two panes and the user clicks its ✕
+- **THEN** tiili asks first and closes the tab only when confirmed
+
+#### Scenario: Double-click to rename
+- **WHEN** the user double-clicks a tab
+- **THEN** the tab is shown and its label becomes a field for its new name
+
+#### Scenario: Keys in the strip
+- **WHEN** the first of three tabs has the keyboard and the user presses ArrowLeft, then Enter
+- **THEN** the keyboard moves to the third tab, which is then shown with its focused pane taking the keyboard
 
 ### Requirement: Tab menu
 Right-clicking a tab SHALL open a menu with Rename…, Pop Out and Close Tab. Rename SHALL set a lasting name; an empty name SHALL restore the automatic label. Pop Out SHALL move the whole tab, layout, panes and sessions, to a new window, and SHALL do nothing for a window's only tab. Close Tab SHALL ask first when the tab holds more than one pane.

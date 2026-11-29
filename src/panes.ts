@@ -734,12 +734,16 @@ export class Panes {
   }
 
   /**
-   * The right-click menu's move items: Move to Tab ▸ with the window's other tabs and New Tab, Move to New Window,
-   * and Move to Window ▸ when other windows are open.
+   * The right-click menu's tab and move items: New Tab, which opens a tab with a fresh pane; Move to Tab ▸ with the
+   * window's other tabs and, when the tab has more than one pane, New Tab; Move to New Window; and Move to Window ▸
+   * when other windows are open.
    */
   private async menuItems(): Promise<MenuItem[]> {
     const pane = this.current();
-    const items: MenuItem[] = [{ separator: true }];
+    const items: MenuItem[] = [
+      { separator: true },
+      { label: "New Tab", action: () => this.newTab().catch((error: unknown) => this.report(error)) },
+    ];
     if (pane) {
       const labels = this.tabs.map((tab) => tabLabel(tab.name, tab.current()?.chip.textContent ?? ""));
       const others: MenuItem[] = tabMenuEntries(labels, this.shown).map(({ index, text }) => ({
@@ -753,7 +757,7 @@ export class Panes {
       if (others.length > 0) items.push({ label: "Move to Tab", items: others });
     }
     const moves = this.backend.moves;
-    if (!moves) return items.length > 1 ? items : [];
+    if (!moves) return items;
     const windows = await moves.list().catch(() => []);
     items.push({ label: "Move to New Window", action: () => this.act({ type: "moveToNewWindow" }) });
     if (windows.length > 0) {

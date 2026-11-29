@@ -62,3 +62,16 @@ export interface TabStrip {
   /** Turns tab `index`'s label into a field for its new name, for the tab menu's Rename…. */
   rename(index: number): void;
 }
+
+/**
+ * Which tab a key moves the keyboard to in the tab strip, from tab `index` among `count`: ArrowRight and ArrowLeft
+ * step to the next and previous tab, wrapping, Home and End go to the first and last. Undefined for any other key.
+ */
+export function stripKeyTarget(key: string, index: number, count: number): number | undefined {
+  if (count <= 0) return undefined;
+  if (key === "ArrowRight") return stepIndex(index, count, 1);
+  if (key === "ArrowLeft") return stepIndex(index, count, -1);
+  if (key === "Home") return 0;
+  if (key === "End") return count - 1;
+  return undefined;
+}
