@@ -247,7 +247,7 @@ add a step before `npm run bundle` that imports the certificate and sets `TAURI_
 ### Updater bundles and `latest.json`
 
 Installed tiili checks `https://github.com/redfellow/tiili/releases/latest/download/latest.json` once a day at
-startup (Settings → Behaviour → Updates turns it off). That is one anonymous request to GitHub; nothing else is
+startup (Settings → General → Updates turns it off). That is one anonymous request to GitHub; nothing else is
 sent. The updater only installs bundles signed with the key whose public half is `plugins.updater.pubkey` in
 `src-tauri/tauri.conf.json`.
 

@@ -66,6 +66,7 @@ export function tauriBackend(): Backend {
       });
     },
     installedShells: () => invoke("shells_installed"),
+    checkShell: (path) => invoke("shells_check", { path }),
     setPrompt: (prompt) => invoke("pty_set_prompt", { prompt }),
     setHighlight: (colour) => invoke("pty_set_highlight", { colour }),
     write: (id, data) => invoke("pty_write", { id, data }),

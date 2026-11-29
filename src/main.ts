@@ -74,6 +74,7 @@ async function startSettings(owner: string): Promise<void> {
     clearRestored: clearRestoredOf(backend),
     integrations: backend.integrations,
     installedShells: () => backend.installedShells(),
+    checkShell: (path) => backend.checkShell(path),
     confirmUnsaved: () => backend.confirmUnsaved(),
     onClose: () => void backend.closeWindow().catch((error: unknown) => console.error(error)),
     copy: (text) => backend.writeClipboard(text),
@@ -84,11 +85,11 @@ async function startSettings(owner: string): Promise<void> {
     },
   });
   reveal();
-  // Settings saved in another window are the ones Cancel returns to from now on.
+  // Settings saved elsewhere (another window's Save, an edge drag's Zen width, the splash's opt-out) are the ones
+  // Cancel returns to from now on; unsaved edits stay on top of them, and the page previews the result (its theme
+  // here, all of it in the owning window).
   await backend.onAppEvent(SETTINGS_CHANGED_EVENT, (value) => {
-    const next = normalize(value);
-    page.adopt(next);
-    showTheme(next);
+    page.adopt(normalize(value));
   });
   await windows.onCloseRequested(() => page.requestClose());
 }
@@ -215,6 +216,7 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
       clearRestored: clearRestoredOf(backend),
       integrations: backend.integrations,
       installedShells: () => backend.installedShells(),
+      checkShell: (path) => backend.checkShell(path),
       confirmUnsaved: () => backend.confirmUnsaved(),
       onClose: () => panes.focusCurrent(),
       copy: (text) => backend.writeClipboard(text),
@@ -224,11 +226,12 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
     saved = next;
     dialog?.adopt(next);
   };
-  // Settings saved in another window, or in this window's settings window, apply here too.
+  // Settings saved in another window, or in this window's settings window, apply here too; an open settings
+  // dialogue then previews its unsaved edits on top of them again, so they go second.
   await backend.onAppEvent(SETTINGS_CHANGED_EVENT, (value) => {
     const next = normalize(value);
-    adoptSettings(next);
     apply(next).catch(report);
+    adoptSettings(next);
   });
   // This window's settings window previews each change here; once it closes, what is saved applies again, so a
   // window closed without saving leaves no preview behind.

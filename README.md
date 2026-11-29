@@ -132,10 +132,10 @@ step:
 <!-- end generated:shortcuts -->
 
 Plain Ctrl+V pastes too on Windows. On Linux it goes to the shell (quoted-insert) or to Vim (visual block) by default.
-Settings › Behaviour › Paste turns "Ctrl+V pastes" on or off on either.
+Settings › Keyboard › Paste turns "Ctrl+V pastes" on or off on either.
 
 Likewise plain Ctrl+C copies on Windows while text is selected, and interrupts when nothing is. On Linux it always
-interrupts by default. Settings › Behaviour › Copy turns "Ctrl+C copies a selection" on or off on either.
+interrupts by default. Settings › Keyboard › Copy turns "Ctrl+C copies a selection" on or off on either.
 
 On Windows the name chip follows `cd` only when your shell reports its folder: see
 [Windows: let the chip follow `cd`](docs/windows-cd.md).
