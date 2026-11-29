@@ -3,6 +3,7 @@ import type { Backend, MenuItem } from "./backend";
 import { clipboardAction, FIND_MENU_ITEMS, type ClipboardAction, type KeyChord, type Platform } from "./keymap";
 import { revealLabel, type HoveredLink } from "./links";
 import type { PaneLinks } from "./terminalLinks";
+import { clipboardFailureMessage, showError } from "./toast";
 
 /**
  * Clipboard text made safe to paste: the bracketed-paste markers (`ESC[200~`, `ESC[201~`) are removed, so
@@ -41,16 +42,15 @@ function linkItems(
   links: PaneLinks,
   link: HoveredLink,
   platform: Platform,
-  say: (message: string) => void,
 ): MenuItem[] {
-  const copyFailed = (error: unknown) => say(`Copy failed: ${String(error)}`);
+  const copyFailed = (error: unknown) => showError(clipboardFailureMessage("copy", error), error);
   if (link.kind === "url") {
     return [
       { label: "Open Link", action: () => links.open(link) },
       { label: "Copy Link", action: () => void backend.writeClipboard(link.uri).catch(copyFailed) },
     ];
   }
-  const revealFailed = (error: unknown) => say(`Couldn't reveal ${link.abs}: ${String(error)}`);
+  const revealFailed = (error: unknown) => showError(`Couldn't show ${link.abs} in its folder.`, error);
   return [
     ...(link.revealOnly ? [] : [{ label: "Open", action: () => links.open(link) }]),
     { label: revealLabel(platform), action: () => void backend.revealPath(link.abs).catch(revealFailed) },
@@ -58,8 +58,9 @@ function linkItems(
   ];
 }
 
+/** Carries out a clipboard action, showing a failure as a notice outside the pane, never in its terminal. */
 function runReporting(backend: Backend, term: Terminal, action: ClipboardAction, clear = false): void {
-  run(backend, term, action, clear).catch((error: unknown) => term.write(`\r\nCopy or paste failed: ${String(error)}\r\n`));
+  run(backend, term, action, clear).catch((error: unknown) => showError(clipboardFailureMessage(action, error), error));
 }
 
 /**
@@ -123,8 +124,7 @@ export async function attachClipboardMenus(
     { separator: true },
     { label: "Settings…", action: () => openSettings() },
   ];
-  const say = (message: string) => target()?.write(`\r\n${message}\r\n`);
-  const fail = (error: unknown) => say(`Copy or paste failed: ${String(error)}`);
+  const fail = (error: unknown) => showError("Couldn't open the menu.", error);
   const showStatic = more ? undefined : await backend.contextMenu(items);
   return (event) => {
     // The link is the one under the pointer as the menu opens, before anything waits.
@@ -137,7 +137,7 @@ export async function attachClipboardMenus(
     // Kept from the webview's own menu now: the items are built after a wait.
     event.preventDefault();
     (async () => {
-      const first: MenuItem[] = paneLinks && link ? [...linkItems(backend, paneLinks, link, platform, say), { separator: true }] : [];
+      const first: MenuItem[] = paneLinks && link ? [...linkItems(backend, paneLinks, link, platform), { separator: true }] : [];
       const showMenu = await backend.contextMenu([...first, ...items, ...(more ? await more() : [])]);
       await showMenu(event);
     })().catch(fail);

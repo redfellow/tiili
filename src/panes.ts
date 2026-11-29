@@ -81,6 +81,7 @@ import {
 } from "./tabs";
 import { applyFont, openTerminal, refreshTheme, type AdoptedSession, type PaneTerminal } from "./terminal";
 import { paneTint } from "./tints";
+import { clipboardFailureMessage, errorText, showError } from "./toast";
 import { menuEntries, tabMenuEntries } from "./windowMenu";
 import { windowTitle } from "./windowTitle";
 
@@ -108,6 +109,10 @@ const TAB_MENU_ACTIONS: Partial<Record<TabMenuId, TabAction>> = {
 
 /** The attribute naming a tab strip entry's tab index, where a pane's grab strip can be dropped. */
 const TAB_INDEX = "data-tab-index";
+
+/** What a failed close and a failed move to another window say, from wherever they were asked for. */
+const CLOSE_FAILED = "Couldn't close the pane.";
+const MOVE_FAILED = "Couldn't move the pane to the other window.";
 
 /** The answer to a `tiili minimize` of its tab's only visible pane, which the app reads as that error code. */
 const LAST_VISIBLE_PANE = "last_visible_pane";
@@ -231,7 +236,7 @@ export class Panes {
       marked: (session) => this.marks.has(session),
       savedZenColumns: () => this.settings().zen.width,
       zenResized: (columns) => {
-        this.saveZenColumns(columns).catch((error: unknown) => this.report(error));
+        this.saveZenColumns(columns).catch((error: unknown) => this.report(error, "Couldn't save the Zen width."));
       },
     };
     this.tabs = [new Tab(root, settings().tiling.layout, this.tabHooks)];
@@ -280,27 +285,29 @@ export class Panes {
       platform,
       openSettings,
       (action) => {
+        const failed = (error: unknown) => showError(clipboardFailureMessage(action, error), error);
         // While the find bar's field has the keyboard, the Edit menu's Copy, Paste and Select All act on it.
         const find = panes.current()?.terminal?.find;
         if (find?.hasFocus()) {
-          find
-            .clipboard(action, () => backend.readClipboard(), (text) => backend.writeClipboard(text))
-            .catch((error: unknown) => console.error(error));
+          find.clipboard(action, () => backend.readClipboard(), (text) => backend.writeClipboard(text)).catch(failed);
           return true;
         }
         const note = panes.current()?.note;
-        note?.clipboard(action).catch((error: unknown) => console.error(error));
+        note?.clipboard(action).catch(failed);
         return note !== undefined;
       },
       () => panes.menuItems(),
       () => panes.current()?.terminal?.links,
     );
     if (backend.moves) {
-      const report = (error: unknown) => panes.report(error);
       // The Shell menu's Move to Window ▸ choice, sent to the focused window with the target's label.
-      await backend.onAppEvent("move-to-window", (label) => panes.movePane(label).catch(report));
+      await backend.onAppEvent("move-to-window", (label) =>
+        panes.movePane(label).catch((error: unknown) => panes.report(error, MOVE_FAILED)),
+      );
       // A pane another window sent to this one, already open.
-      await backend.onAppEvent("pane-arrive", ({ token }) => panes.arrive(token).catch(report));
+      await backend.onAppEvent("pane-arrive", ({ token }) =>
+        panes.arrive(token).catch((error: unknown) => panes.report(error, "Couldn't bring in the pane from the other window.")),
+      );
     }
     if (backend.paneControl) {
       const control = backend.paneControl;
@@ -511,14 +518,14 @@ export class Panes {
 
   /** Carries out a pane shortcut. Focusing a pane number that is not open in the shown tab does nothing. */
   act(action: PaneAction): void {
-    const report = (error: unknown) => this.report(error);
+    const report = (message: string) => (error: unknown) => this.report(error, message);
     const pane = this.current();
-    if (action.type === "new") this.open().catch(report);
-    else if (action.type === "heynote") this.openHeynote().catch(report);
+    if (action.type === "new") this.open().catch(report("Couldn't open a new pane."));
+    else if (action.type === "heynote") this.openHeynote().catch(report("Couldn't open a Heynote pane."));
     else if (action.type === "close") {
-      if (pane) this.requestClose(pane).catch(report);
-    } else if (action.type === "newWindow") this.newWindow().catch(report);
-    else if (action.type === "moveToNewWindow") this.movePane(undefined).catch(report);
+      if (pane) this.requestClose(pane).catch(report(CLOSE_FAILED));
+    } else if (action.type === "newWindow") this.newWindow().catch(report("Couldn't open a new window."));
+    else if (action.type === "moveToNewWindow") this.movePane(undefined).catch(report(MOVE_FAILED));
     else this.focus(action.index);
   }
 
@@ -527,9 +534,8 @@ export class Panes {
    * pane moved to the next or previous tab, which does nothing past the first or last tab.
    */
   actTab(action: TabAction): void {
-    const report = (error: unknown) => this.report(error);
     const count = this.tabs.length;
-    if (action === "new") this.newTab().catch(report);
+    if (action === "new") this.newTab().catch((error: unknown) => this.report(error, "Couldn't open a new tab."));
     else if (action === "next" || action === "previous") this.showTab(stepIndex(this.shown, count, action === "next" ? 1 : -1));
     else {
       const target = neighbourIndex(this.shown, count, action === "moveNext" ? 1 : -1);
@@ -584,7 +590,7 @@ export class Panes {
   async badgeMenu(id: PaneId): Promise<MenuItem[]> {
     const entry = this.minimized.find((e) => e.pane.id === id);
     if (!entry) return [];
-    const report = (error: unknown) => this.report(error);
+    const report = (message: string) => (error: unknown) => this.report(error, message);
     const items: MenuItem[] = [
       { label: "Restore", action: () => this.restorePane(entry) },
       { label: "Peek", action: () => this.badges?.peek(id) },
@@ -602,11 +608,14 @@ export class Panes {
         label: "Move to Window",
         items: menuEntries(windows).map(({ label, text }) => ({
           label: text,
-          action: () => this.movePane(label, entry.pane).catch(report),
+          action: () => this.movePane(label, entry.pane).catch(report(MOVE_FAILED)),
         })),
       });
     }
-    items.push({ separator: true }, { label: "Close", action: () => this.requestClose(entry.pane).catch(report) });
+    items.push(
+      { separator: true },
+      { label: "Close", action: () => this.requestClose(entry.pane).catch(report(CLOSE_FAILED)) },
+    );
     return items;
   }
 
@@ -720,14 +729,17 @@ export class Panes {
   async tabMenu(index: number, event: MouseEvent): Promise<void> {
     const tab = this.tabs[index];
     if (!tab) return;
-    const report = (error: unknown) => this.report(error);
+    const report = (message: string) => (error: unknown) => this.report(error, message);
     const items: MenuItem[] = [
       { label: "Rename…", action: () => this.strip?.rename(this.tabs.indexOf(tab)) },
       ...(this.backend.moves && this.tabs.length > 1
-        ? [{ label: "Pop Out", action: () => this.popOutTab(this.tabs.indexOf(tab)).catch(report) }]
+        ? [{
+          label: "Pop Out",
+          action: () => this.popOutTab(this.tabs.indexOf(tab)).catch(report("Couldn't move the tab to a new window.")),
+        }]
         : []),
       { separator: true },
-      { label: "Close Tab", action: () => this.closeTab(this.tabs.indexOf(tab)).catch(report) },
+      { label: "Close Tab", action: () => this.closeTab(this.tabs.indexOf(tab)).catch(report("Couldn't close the tab.")) },
     ];
     const show = await this.backend.contextMenu(items);
     await show(event);
@@ -762,7 +774,10 @@ export class Panes {
     const ask = { kind, panes: everywhere?.open ?? panes.length, busy };
     if (!asksBeforeClose(setting, ask)) return true;
     const answer = await confirmClose(closeWording(ask));
-    if (answer.neverAsk) await this.saveConfirmClose("never").catch((error: unknown) => this.report(error));
+    if (answer.neverAsk) {
+      await this.saveConfirmClose("never").catch((error: unknown) =>
+        this.report(error, "Couldn't save \"Don't ask again\". Change Confirm closing in Settings."));
+    }
     if (!answer.close) this.focusCurrent();
     return answer.close;
   }
@@ -1160,7 +1175,7 @@ export class Panes {
   private closeById(id: PaneId): void {
     const pane = this.everyPane().find((p) => p.id === id);
     if (!pane) return;
-    this.requestClose(pane).catch((error: unknown) => this.report(error));
+    this.requestClose(pane).catch((error: unknown) => this.report(error, CLOSE_FAILED));
     this.focusCurrent();
   }
 
@@ -1290,10 +1305,10 @@ export class Panes {
       );
     }
     const results = await Promise.allSettled(opening);
-    // A pane whose shell could not start says so in its terminal; the others stay.
+    // A pane whose shell could not start says so in its own terminal; the others stay.
     this.focusTab(tab, Math.min(plan.focused, tab.panes.length - 1));
     const failed = results.find((result) => result.status === "rejected");
-    if (failed) this.report(failed.reason);
+    if (failed) this.report(failed.reason, "Some panes from the last session couldn't reopen.");
   }
 
   /** Focuses pane `index` of `tab`; the keyboard goes to it when the tab is shown. */
@@ -1508,7 +1523,7 @@ export class Panes {
   private onExit(pane: Pane, code: number): void {
     const entry = this.minimizedEntry(pane);
     if (!entry) {
-      this.close(pane).catch((error: unknown) => this.report(error));
+      this.close(pane).catch((error: unknown) => this.report(error, CLOSE_FAILED));
       return;
     }
     this.exits.set(pane, code);
@@ -1941,7 +1956,7 @@ export class Panes {
     applyFont(terminal.term, settings, pane.zoom)
       // A larger or smaller font widens or narrows the Zen pane, once the new cells are laid out.
       .then(() => requestAnimationFrame(() => this.tabOf(pane)?.sizeZen()))
-      .catch((error: unknown) => this.report(error));
+      .catch((error: unknown) => this.report(error, "Couldn't change the text size."));
     this.scheduleSave();
   }
 
@@ -2047,17 +2062,16 @@ export class Panes {
   }
 
   /**
-   * Shows `error`: in the focused pane's terminal, else the first pane's that has one, else the console. Only
-   * with no panes at all does it take the window's place.
+   * Shows `message`, what went wrong in plain words, as an error notice outside the panes, with `error` as its
+   * tooltip and in the console; never in a pane's terminal, where a full-screen program may be drawing. Only with no
+   * panes at all does it take the window's place.
    */
-  private report(error: unknown): void {
-    const panes = this.allPanes();
-    if (panes.length === 0) {
-      this.root.textContent = `tiili could not start the terminal: ${String(error)}`;
+  private report(error: unknown, message = "Something went wrong."): void {
+    if (this.allPanes().length === 0) {
+      console.error(error);
+      this.root.textContent = `tiili couldn't open a pane: ${errorText(error)}`;
       return;
     }
-    const term = this.current()?.terminal?.term ?? panes.find((pane) => pane.terminal)?.terminal?.term;
-    if (term) term.write(`\r\n${String(error)}\r\n`);
-    else console.error(error);
+    showError(message, error);
   }
 }

@@ -13,6 +13,7 @@ import { SEARCH_LIMIT, searchDecorations } from "./search";
 import { fontFamilyList, SYMBOLS_FONT_FAMILY, type FontSettings, type Settings } from "./settings";
 import { attachLinks, type PaneLinks } from "./terminalLinks";
 import { documentTokens, followSystemTheme, terminalTheme } from "./theme";
+import { errorText, showError } from "./toast";
 
 /** Resizing settles this long before a pane re-fits and tells its shell the new size. */
 const RESIZE_SETTLE_MS = 50;
@@ -263,12 +264,16 @@ export async function openTerminal(
   term.parser.registerOscHandler(777, notification(parseOsc777));
   term.parser.registerOscHandler(99, notification(parseOsc99));
 
-  const reportError = (error: unknown) => {
-    term.write(`\r\n${String(error)}\r\n`);
+  // A shell that could not start says so in its own, empty terminal. Errors once something runs there show as a
+  // notice instead, so they never land on top of a full-screen program.
+  const spawnFailed = (error: unknown) => {
+    console.error(error);
+    term.write(`\r\n${errorText(error)}\r\n`);
   };
+  const lostShell = (error: unknown) => showError("Couldn't reach the pane's shell. It may have stopped.", error);
 
   const links = attachLinks(term, container, backend, currentPlatform(), () => (running ? session : undefined), (error) =>
-    term.write(`\r\nCouldn't open the link: ${String(error)}\r\n`),
+    showError("Couldn't open the link.", error),
   );
 
   // Output drawn but not yet acknowledged; acknowledged in batches so the backend's reader is not held back.
@@ -311,7 +316,7 @@ export async function openTerminal(
   });
 
   term.onData((data) => {
-    if (running) backend.write(session as SessionId, data).catch(reportError);
+    if (running) backend.write(session as SessionId, data).catch(lostShell);
   });
 
   // Re-fit once resizing settles, then tell the shell its size only if it changed. A font change resizes
@@ -323,7 +328,7 @@ export async function openTerminal(
       return { rows: term.rows, cols: term.cols };
     },
     ({ rows, cols }) => {
-      if (running) backend.resize(session as SessionId, rows, cols).catch(reportError);
+      if (running) backend.resize(session as SessionId, rows, cols).catch(lostShell);
     },
     RESIZE_SETTLE_MS,
   );
@@ -369,13 +374,13 @@ export async function openTerminal(
       replaying = false;
     });
   }
-  if (adopt) await take(adopt).catch(reportError);
+  if (adopt) await take(adopt).catch((error: unknown) => showError("Couldn't take over the moved pane's shell.", error));
   else if (launch) {
     await spawn(cwd).catch((error: unknown) => {
       free();
       throw error;
     });
-  } else await spawn(cwd).catch(reportError);
+  } else await spawn(cwd).catch(spawnFailed);
 
   return {
     term,
