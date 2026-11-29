@@ -2,6 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import type { Backend, MenuItem } from "./backend";
 import { clipboardAction, FIND_MENU_ITEMS, type ClipboardAction, type KeyChord, type Platform } from "./keymap";
 import { revealLabel, type HoveredLink } from "./links";
+import { menuChord } from "./shortcutSheet";
 import type { PaneLinks } from "./terminalLinks";
 import { clipboardFailureMessage, showError } from "./toast";
 
@@ -90,7 +91,7 @@ export function handleClipboardKey(
 
 /**
  * Wires the native Edit menu (where the backend has one) and a right-click menu on every platform to
- * `target`, the focused pane's terminal. The right-click menu's Settings… item calls `openSettings`.
+ * `target`, the focused pane's terminal: Copy, Paste and Select All, each with its shortcut.
  * `elsewhere` gets each action first and returns true when it carried it out in a pane without a terminal.
  * `more` adds items after those; when given, the menu is built afresh each time it opens, so they can change.
  * `links` is the focused pane's links: right-clicking a hovered link puts its items (open, reveal, copy) first.
@@ -100,7 +101,6 @@ export async function attachClipboardMenus(
   backend: Backend,
   target: () => Terminal | undefined,
   platform: Platform,
-  openSettings: () => void,
   elsewhere: (action: ClipboardAction) => boolean = () => false,
   more?: () => Promise<MenuItem[]>,
   links: () => PaneLinks | undefined = () => undefined,
@@ -118,12 +118,16 @@ export async function attachClipboardMenus(
     });
   }
 
-  const items: MenuItem[] = [
-    { label: "Copy", action: () => act("copy") },
-    { label: "Paste", action: () => act("paste") },
-    { separator: true },
-    { label: "Settings…", action: () => openSettings() },
-  ];
+  const items: MenuItem[] = (
+    [
+      ["Copy", "copy"],
+      ["Paste", "paste"],
+      ["Select All", "selectAll"],
+    ] as const
+  ).map(([label, action]) => {
+    const accelerator = menuChord(`clipboard:${action}`, platform);
+    return { label, action: () => act(action), ...(accelerator ? { accelerator } : {}) };
+  });
   const fail = (error: unknown) => showError("Couldn't open the menu.", error);
   const showStatic = more ? undefined : await backend.contextMenu(items);
   return (event) => {

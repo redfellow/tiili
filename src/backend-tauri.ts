@@ -9,21 +9,29 @@ import type { AttentionMark } from "./attention";
 import type { Backend, BusyEverywhere, MenuItem, MovePayload, RunningCommand, UnsavedChoice } from "./backend";
 import { noteListeners, type NotesChanged } from "./heynoteStore";
 import type { IntegrationOutcome, IntegrationStatus } from "./integrations";
-import { currentPlatform } from "./keymap";
+import { currentPlatform, type Platform } from "./keymap";
 import type { Restored } from "./session";
+import { chordAccelerator, chordText } from "./shortcutSheet";
 
 type NativeItem =
   | { item: "Separator" }
-  | { id: string; text: string; action: () => void }
+  | { id: string; text: string; action: () => void; accelerator?: string }
   | { id: string; text: string; items: NativeItem[] };
 
-/** `items` as Tauri menu options, each with an id unique in the menu (`prefix` and its place). */
-function nativeItems(items: MenuItem[], prefix = "item"): NativeItem[] {
+/**
+ * `items` as Tauri menu options, each with an id unique in the menu (`prefix` and its place) and its shortcut. macOS
+ * and Windows show an accelerator beside the item; a GTK menu that pops up shows none, so on Linux the shortcut goes
+ * in the item's text. A popped-up menu's accelerators act only while it is open.
+ */
+export function nativeItems(items: MenuItem[], platform: Platform, prefix = "item"): NativeItem[] {
   return items.map((item, index) => {
     const id = `${prefix}-${index}`;
     if ("separator" in item) return { item: "Separator" as const };
-    if ("items" in item) return { id, text: item.label, items: nativeItems(item.items, id) };
-    return { id, text: item.label, action: () => item.action() };
+    if ("items" in item) return { id, text: item.label, items: nativeItems(item.items, platform, id) };
+    const action = () => item.action();
+    if (!item.accelerator) return { id, text: item.label, action };
+    if (platform === "linux") return { id, text: `${item.label} (${chordText(item.accelerator, platform)})`, action };
+    return { id, text: item.label, action, accelerator: chordAccelerator(item.accelerator) };
   });
 }
 
@@ -85,7 +93,7 @@ export function tauriBackend(): Backend {
     openPath: (abs) => invoke("path_open", { abs }),
     revealPath: (abs) => invoke("path_reveal", { abs }),
     contextMenu: async (items) => {
-      const menu = await Menu.new({ items: nativeItems(items) });
+      const menu = await Menu.new({ items: nativeItems(items, currentPlatform()) });
       return async (event) => {
         event.preventDefault();
         await menu.popup();

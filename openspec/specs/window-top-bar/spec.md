@@ -13,11 +13,11 @@ The tiili window SHALL show a top bar above the panes. On macOS it SHALL sit in 
 - **THEN** the top bar is shown across the top and the pane grid fills the space below it
 
 ### Requirement: Top bar buttons
-The right-hand side of the top bar SHALL hold, in order, New pane, New tab, Heynote, Reset layout and Settings buttons. Each SHALL do the same as its shortcut, if it has one, return keyboard focus to the focused pane, and show a popover tooltip with its name, and the platform's shortcut where there is one, as soon as the pointer is over it.
+The right-hand side of the top bar SHALL hold, in order, New pane, New tab, Heynote, Reset layout, Keyboard shortcuts and Settings buttons. Each SHALL do the same as its shortcut, if it has one, return keyboard focus to the focused pane, and show a popover tooltip with its name, and the platform's shortcut where there is one, as soon as the pointer is over it.
 
 #### Scenario: New pane button
 - **WHEN** the user clicks New pane
-- **THEN** a new focused pane opens, as with the new-terminal shortcut
+- **THEN** a new focused pane opens, as with the new-pane shortcut
 
 #### Scenario: New tab button
 - **WHEN** a window has one tab and the user clicks New tab
@@ -34,6 +34,10 @@ The right-hand side of the top bar SHALL hold, in order, New pane, New tab, Heyn
 #### Scenario: Reset layout button
 - **WHEN** the user has resized panes and clicks Reset layout
 - **THEN** all rows and columns return to equal sizes
+
+#### Scenario: Keyboard shortcuts button
+- **WHEN** the user clicks the keyboard icon
+- **THEN** the Keyboard Shortcuts sheet opens (see keyboard-shortcuts)
 
 #### Scenario: Settings button
 - **WHEN** the user clicks the gear

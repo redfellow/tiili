@@ -261,6 +261,19 @@ export function settingsShortcut(event: KeyChord, platform: Platform): "settings
 }
 
 /**
+ * Whether a key press opens or closes the Keyboard Shortcuts sheet: ⌘/ on macOS, Ctrl+Shift+/ (Ctrl+? on a US
+ * keyboard) on Windows and Linux, where plain Ctrl+/ stays the shell's undo. The key is read by the character it
+ * types, so a layout that types `/` with Shift (⇧⌘7 on a Finnish Mac) works too; the numpad's `/` is left alone.
+ * Null when it belongs to the shell.
+ */
+export function shortcutsShortcut(event: KeyChord, platform: Platform): "shortcuts" | null {
+  if (event.altKey || event.code?.startsWith("Numpad")) return null;
+  if (platform === "macos") return event.metaKey && !event.ctrlKey && event.key === "/" ? "shortcuts" : null;
+  const slash = event.key === "/" || event.key === "?";
+  return slash && event.ctrlKey && event.shiftKey && !event.metaKey ? "shortcuts" : null;
+}
+
+/**
  * Whether a key press focuses the oldest pane that needs you: ⌘J on macOS, Ctrl+Shift+J on Windows and Linux.
  * Null when it belongs to the shell.
  */

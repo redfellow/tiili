@@ -5,6 +5,7 @@ import { currentPlatform } from "./keymap";
 import { Panes } from "./panes";
 import { normalize, type ConfirmClose, type Settings } from "./settings";
 import { createSettingsDialog, mountSettingsPage, type SettingsDialog } from "./settingsDialog";
+import { createShortcutSheet, sheetOptions } from "./shortcutSheet";
 import { same } from "./settingsSession";
 import { applyTheme, themeKindSource, type TiiliTheme } from "./themes";
 import { documentTokens, followSystemTheme, highlightColour, terminalTheme } from "./theme";
@@ -38,6 +39,8 @@ const REVEAL_TIMEOUT_MS = 150;
 
 /** Event sent when the macOS app menu's Settings… item is chosen. */
 const OPEN_SETTINGS_EVENT = "open-settings";
+/** Event sent when the macOS Help menu's Keyboard Shortcuts item is chosen. */
+const OPEN_SHORTCUTS_EVENT = "open-shortcuts";
 /** Event sent when another window saved the settings; its payload is the saved value. */
 const SETTINGS_CHANGED_EVENT = "settings-changed";
 /** Event a settings window sends the window that opened it with each settings it previews. */
@@ -189,8 +192,14 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
     adoptSettings(next);
     await apply({ ...settings, behaviour: { ...settings.behaviour, confirmClose } });
   };
+  // The Keyboard Shortcuts sheet shows the keys as the settings in use now have them; closing it refocuses the pane.
+  const shortcutSheet = createShortcutSheet(
+    () => sheetOptions(settings, platform, backend.attention !== undefined),
+    () => panes.focusCurrent(),
+  );
+  const openShortcuts = () => shortcutSheet.toggle();
   const panes = await Panes.create(backend, root, platform, () => settings, openSettings, saveZenWidth,
-    saveConfirmClose);
+    saveConfirmClose, openShortcuts);
   // Settings that could not be applied here, whoever changed them, say so rather than leave the window half changed.
   const applyFailed = (error: unknown) => showError("Couldn't apply the new settings in this window.", error);
   // The shells paste in the selection's colour of the theme shown here, not in reverse video's block of text colour.
@@ -269,6 +278,7 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
       onHeynote: thenRefocus(() => panes.act({ type: "heynote" })),
       onResetLayout: thenRefocus(() => panes.actLayout("reset")),
       onSettings: openSettings,
+      onShortcuts: openShortcuts,
       attentionCount: attention !== undefined,
       // The marked pane's window comes forward with that pane focused, as with the shortcut.
       onAttention: () => {
@@ -300,7 +310,10 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
     }
   }
 
-  if (platform === "macos" && backend.nativeMenus) await backend.onAppEvent(OPEN_SETTINGS_EVENT, openSettings);
+  if (platform === "macos" && backend.nativeMenus) {
+    await backend.onAppEvent(OPEN_SETTINGS_EVENT, openSettings);
+    await backend.onAppEvent(OPEN_SHORTCUTS_EVENT, openShortcuts);
+  }
   // A window New Window opened names its first pane's folder in its address; one Move to New Window opened names
   // the pane it is to take over, which falls back to a fresh shell if that pane is no longer waiting. A window
   // reopened from the last session gets its panes back instead.

@@ -25,6 +25,8 @@ export interface TopBarOptions {
   onHeynote: () => void;
   onResetLayout: () => void;
   onSettings: () => void;
+  /** Opens the Keyboard Shortcuts sheet, as its shortcut does. */
+  onShortcuts: () => void;
   /** Shows the count of panes that need you; off where the backend keeps no attention marks. */
   attentionCount?: boolean;
   /** The count's click: focuses the oldest pane that needs you, as the next-pane shortcut does. */
@@ -300,14 +302,18 @@ const ICONS = {
     `${SVG_OPEN}<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="0.5"/><rect x="9" y="2.5" width="4.5" ` +
     'height="4.5" rx="0.5"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="0.5"/><rect x="9" y="9" ' +
     'width="4.5" height="4.5" rx="0.5"/></svg>',
+  // A keyboard: its outline, a row of keys and the space bar.
+  shortcuts:
+    `${SVG_OPEN}<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 6.75h0M7 6.75h0M9.5 6.75h0M12 ` +
+    '6.75h0M5.5 9.5h5"/></svg>',
   settings:
     `${SVG_OPEN}<circle cx="8" cy="8" r="2"/><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 ` +
     '1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/><circle cx="8" cy="8" r="4.3"/></svg>',
 };
 
 /**
- * Fills `bar`, the window's top bar, with the New pane, New tab, Heynote, Reset layout and Settings buttons on its
- * right, led by the count of panes that need you (hidden at zero), which goes to the oldest of them when clicked, and
+ * Fills `bar`, the window's top bar, with the New pane, New tab, Heynote, Reset layout, Keyboard shortcuts and
+ * Settings buttons on its right, led by the count of panes that need you (hidden at zero), which goes to the oldest of them when clicked, and
  * the window's tab strip on its left followed by its minimized panes' badges; each pane closes from its own title row.
  * Each button's popover tooltip names it with the platform's shortcut. In the macOS overlay title bar the bar leaves room for the native window buttons and shows the
  * title, which moves out of the tabs' and badges' way; dragging the bar moves the window.
@@ -343,6 +349,7 @@ export function createTopBar(bar: HTMLElement, options: TopBarOptions): TopBar {
       icon: ICONS.resetLayout,
       action: options.onResetLayout,
     },
+    { name: "Keyboard shortcuts", shortcut: ["⌘/", "Ctrl+Shift+/"], icon: ICONS.shortcuts, action: options.onShortcuts },
     { name: "Settings", shortcut: ["⌘,", "Ctrl+,"], icon: ICONS.settings, action: options.onSettings },
   ];
 

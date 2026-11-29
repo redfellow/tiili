@@ -9,13 +9,14 @@ import {
   minimizeAction,
   paneAction,
   settingsShortcut,
+  shortcutsShortcut,
   tabAction,
   zenAction,
   zoomAction,
   type KeyChord,
   type Platform,
 } from "./keymap";
-import { SHORTCUTS, type ChordSpec, type Modifier, type ShortcutAction } from "./shortcuts";
+import { SHORTCUT_GROUPS, SHORTCUTS, type ChordSpec, type Modifier, type ShortcutAction } from "./shortcuts";
 
 /**
  * The action a key press gets, tagged like the list's actions, in the order `Panes.shortcut` and then the clipboard
@@ -30,6 +31,7 @@ function keymapAction(event: KeyChord, platform: Platform): ShortcutAction | nul
   if (tab) return `tab:${tab}`;
   if (attentionShortcut(event, platform)) return "attention:next";
   if (settingsShortcut(event, platform)) return "settings";
+  if (shortcutsShortcut(event, platform)) return "shortcuts";
   if (zenAction(event, platform)) return "zen";
   const minimize = minimizeAction(event, platform);
   if (minimize) return minimize === "minimize" ? "minimize:pane" : "minimize:restore";
@@ -136,5 +138,10 @@ describe("SHORTCUTS against the keymap", () => {
     const actions = SHORTCUTS.map((s) => s.action);
     expect(new Set(actions).size).toBe(actions.length);
     expect(SHORTCUTS.filter((s) => !s.mac && !s.other).map((s) => s.action)).toEqual(["pane:heynote"]);
+  });
+
+  it("keeps each group's entries together, in the groups' order", () => {
+    const order = SHORTCUTS.map((s) => s.group).filter((group, i, all) => group !== all[i - 1]);
+    expect(order).toEqual(SHORTCUT_GROUPS);
   });
 });

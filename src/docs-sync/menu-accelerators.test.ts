@@ -36,6 +36,16 @@ const MENU_ACTIONS: Record<string, ShortcutAction | "quit"> = {
   '"find"': "find:find",
   '"findNext"': "find:next",
   '"findPrevious"': "find:previous",
+  '"attentionNext"': "attention:next",
+  '"moveLeft"': "layout:move",
+  '"moveRight"': "layout:move",
+  '"moveUp"': "layout:move",
+  '"moveDown"': "layout:move",
+  '"resetLayout"': "layout:reset",
+  '"zoomIn"': "zoom:in",
+  '"zoomOut"': "zoom:out",
+  '"zoomReset"': "zoom:reset",
+  '"shortcuts"': "shortcuts",
 };
 
 const MODIFIERS: Record<string, Modifier> = { Cmd: "meta", Ctrl: "ctrl", Shift: "shift", Alt: "alt", Option: "alt" };
