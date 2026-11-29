@@ -224,7 +224,7 @@ body {
   opacity: 1;
 }
 
-/* The count of panes that need the user: a brick and a number, hidden when none do. */
+/* The count of panes that need the user: a brick and a number, hidden when none do. Clicking it goes to the oldest. */
 .top-bar-attention {
   width: auto;
   padding: 0 var(--space-1);
@@ -232,12 +232,6 @@ body {
   color: var(--fg);
   font: 600 var(--text-label)/16px var(--font-sans);
   font-variant-numeric: tabular-nums;
-  cursor: default;
-}
-
-/* Only a count: hovering shows its tooltip but no button highlight. */
-.top-bar-attention:hover {
-  background: none;
 }
 
 .top-bar-attention .pane-chip-brick {
@@ -249,12 +243,15 @@ body {
 }
 
 /* The window's tabs on the bar's left, hidden with one tab: each a brick-shaped label in its focused pane's tint,
-   the shown one raised. The centred title moves out of their way. */
+   the shown one raised. The centred title moves out of their way. The padding, taken back by the margin, leaves
+   room inside the clipped strip for a tab's focus ring. */
 .top-bar-tabs {
   display: flex;
   flex: 0 1 auto;
   gap: 2px;
   min-width: 0;
+  margin: -2px;
+  padding: 2px;
   overflow: hidden;
 }
 
@@ -447,8 +444,41 @@ body {
   color: var(--tab-tint-on);
 }
 
-.top-bar-tab:hover {
+.top-bar-tab:hover,
+.top-bar-tab:focus-visible {
   opacity: 1;
+}
+
+.top-bar-tab:focus-visible {
+  outline: 2px solid var(--focus);
+}
+
+/* The close ✕ at a tab's right, there only while the pointer or keyboard is on the tab; its room is kept so the
+   tab does not change width under the pointer. */
+.top-bar-tab-close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-right: calc(-1 * var(--space-1));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.top-bar-tab:hover .top-bar-tab-close,
+.top-bar-tab:focus-visible .top-bar-tab-close {
+  visibility: visible;
+}
+
+.top-bar-tab-close:hover {
+  background: color-mix(in srgb, currentColor 18%, transparent);
 }
 
 .top-bar-tab[data-dragging] {

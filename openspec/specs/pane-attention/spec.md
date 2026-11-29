@@ -42,7 +42,11 @@ A marked pane's chip SHALL show a small brick at its start, before the place tex
 - **THEN** its chip shows the brick then `api · claude`, its tooltip includes `Waiting for input`, and its content is at full opacity
 
 ### Requirement: Attention count and next pane
-The top bar SHALL show the count of marked panes across all windows. Cmd+J on macOS and Ctrl+Shift+J on Windows and Linux SHALL focus the oldest marked pane in any window and bring that window to the front. tiili SHALL never move focus by itself.
+The top bar SHALL show the count of marked panes across all windows; clicking it SHALL do the same as the shortcut. Cmd+J on macOS and Ctrl+Shift+J on Windows and Linux SHALL focus the oldest marked pane in any window and bring that window to the front. tiili SHALL never move focus by itself.
+
+#### Scenario: Click the count
+- **WHEN** two panes are marked and the user clicks the count in the top bar
+- **THEN** the oldest marked pane's window comes to the front with that pane focused, and the count shows 1
 
 #### Scenario: Next pane in another window
 - **WHEN** the oldest marked pane is in another window and the user presses the shortcut

@@ -254,16 +254,24 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
       platform,
       overlay: platform === "macos" && selectBackend(window) === "tauri",
       onNewPane: thenRefocus(() => panes.act({ type: "new" })),
+      onNewTab: thenRefocus(() => panes.actTab("new")),
       onHeynote: thenRefocus(() => panes.act({ type: "heynote" })),
       onResetLayout: thenRefocus(() => panes.actLayout("reset")),
       onSettings: openSettings,
       attentionCount: attention !== undefined,
+      // The marked pane's window comes forward with that pane focused, as with the shortcut.
+      onAttention: () => {
+        attention?.next().catch(() => undefined);
+      },
       tabs: {
         onShow: (index) => panes.showTab(index),
         onReorder: (from, to) => panes.reorderTab(from, to),
         onRename: (index, name) => panes.renameTab(index, name),
         onMenu: (index, event) => {
           panes.tabMenu(index, event).catch(report);
+        },
+        onClose: (index) => {
+          panes.closeTab(index).catch(report);
         },
       },
       badges: {

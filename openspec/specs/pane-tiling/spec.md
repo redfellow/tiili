@@ -330,11 +330,15 @@ A window SHALL hold one or more tabs and show one. Each tab SHALL have its own g
 - **THEN** the output is in the pane when the tab is shown, and the shell never got a tiny size
 
 ### Requirement: Tab lifecycle
-A new tab SHALL open beside the shown tab with one pane in the focused pane's folder and be shown. Closing a tab's last pane SHALL close the tab; closing a window's last tab SHALL close the window.
+A new tab SHALL open beside the shown tab with one pane in the focused pane's folder and be shown. The pane's right-click menu SHALL offer New Tab, which opens one, whatever the number of panes. Closing a tab's last pane SHALL close the tab; closing a window's last tab SHALL close the window.
 
 #### Scenario: Last pane of a tab
 - **WHEN** a window has two tabs and the user closes the only pane of the shown tab
 - **THEN** that tab closes and the other tab is shown
+
+#### Scenario: New Tab from a one-pane tab
+- **WHEN** a window has one tab with one pane and the user chooses New Tab from the pane's right-click menu
+- **THEN** a new tab opens beside it with a fresh pane and is shown, and the first tab keeps its pane
 
 ### Requirement: Tab shortcuts
 New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
@@ -348,7 +352,7 @@ New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Nex
 - **THEN** the pane moves last into the second tab's grid, that tab is shown and the pane is focused
 
 ### Requirement: Move a pane to another tab
-The pane's right-click menu SHALL offer Move to Tab ▸, listing the window's other tabs and New Tab. Dragging a pane's grab strip onto a tab in the strip SHALL move it there. A moved pane SHALL keep its shell and scrollback, join the target grid last, and that tab SHALL be shown with the pane focused.
+The pane's right-click menu SHALL offer Move to Tab ▸, listing the window's other tabs and, when the pane's tab has more than one pane, New Tab. Dragging a pane's grab strip onto a tab in the strip SHALL move it there. A moved pane SHALL keep its shell and scrollback, join the target grid last, and that tab SHALL be shown with the pane focused.
 
 #### Scenario: Move to New Tab
 - **WHEN** a tab has two panes and the user chooses Move to Tab ▸ New Tab on one
