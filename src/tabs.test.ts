@@ -1,7 +1,7 @@
 // @harvaaja-test-tier: fast
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Tab, type Pane, type TabHooks } from "./tab";
-import { badgeCount, insertBeside, neighbourIndex, reorder, stepIndex, tabLabel, tabOf } from "./tabs";
+import { badgeCount, insertBeside, neighbourIndex, reorder, stepIndex, stripKeyTarget, tabLabel, tabOf } from "./tabs";
 
 // The grid's DOM view is not under test: a Tab only needs it to exist and to be told to render.
 vi.mock("./layout/view", () => ({ TileView: class { render() {} } }));
@@ -166,6 +166,20 @@ describe("stepIndex", () => {
     ["Next tab: a single tab stays shown", 0, 1, 1, 0],
   ])("%s", (_name, index, count, step, expected) => {
     expect(stepIndex(index, count, step)).toBe(expected);
+  });
+});
+
+describe("stripKeyTarget", () => {
+  it.each<[string, string, number, number, number | undefined]>([
+    ["Keys in the strip: ArrowRight moves to the next tab", "ArrowRight", 0, 3, 1],
+    ["Keys in the strip: ArrowRight on the last tab wraps to the first", "ArrowRight", 2, 3, 0],
+    ["Keys in the strip: ArrowLeft on the first tab wraps to the last", "ArrowLeft", 0, 3, 2],
+    ["Keys in the strip: Home moves to the first tab", "Home", 2, 3, 0],
+    ["Keys in the strip: End moves to the last tab", "End", 0, 3, 2],
+    ["Keys in the strip: other keys move nowhere", "a", 1, 3, undefined],
+    ["Keys in the strip: an empty strip moves nowhere", "ArrowRight", 0, 0, undefined],
+  ])("%s", (_name, key, index, count, expected) => {
+    expect(stripKeyTarget(key, index, count)).toBe(expected);
   });
 });
 

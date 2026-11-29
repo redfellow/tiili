@@ -1,6 +1,6 @@
 import type { Platform } from "./keymap";
 import { createMinimizedBar, type BadgeHooks, type MinimizedBar } from "./minimizedBar";
-import type { TabEntry, TabStrip } from "./tabs";
+import { stripKeyTarget, type TabEntry, type TabStrip } from "./tabs";
 
 /** What the tab strip asks of its window. */
 export interface TabStripOptions {
@@ -12,6 +12,8 @@ export interface TabStripOptions {
   onRename: (index: number, name: string | undefined) => void;
   /** Opens tab `index`'s right-click menu. */
   onMenu: (index: number, event: MouseEvent) => void;
+  /** Closes tab `index`, asking first when it holds more than one pane. */
+  onClose: (index: number) => void;
 }
 
 export interface TopBarOptions {
@@ -19,11 +21,14 @@ export interface TopBarOptions {
   /** True when the bar sits in the macOS overlay title bar, beside the native window buttons. */
   overlay: boolean;
   onNewPane: () => void;
+  onNewTab: () => void;
   onHeynote: () => void;
   onResetLayout: () => void;
   onSettings: () => void;
   /** Shows the count of panes that need you; off where the backend keeps no attention marks. */
   attentionCount?: boolean;
+  /** The count's click: focuses the oldest pane that needs you, as the next-pane shortcut does. */
+  onAttention: () => void;
   /** The window's tab strip, on the bar's left. */
   tabs: TabStripOptions;
   /** The window's minimized-pane badges, after the tab strip. */
@@ -42,25 +47,55 @@ export interface TopBar {
 
 /** How far the pointer moves on a tab before it is dragged rather than clicked, in pixels. */
 const DRAG_THRESHOLD = 4;
+/** Two clicks on the same tab this close together, in milliseconds, are a double-click, which renames it. */
+const DOUBLE_CLICK_MS = 500;
 
 /**
  * The tab strip in `strip`: one entry per tab in strip order, the shown one highlighted, each labelled in its focused
- * pane's tint with a brick and count when its panes need the user. Hidden with one tab. Clicking shows a tab,
- * dragging reorders, right-clicking opens its menu, and a renamed tab's label becomes a field until Enter or Escape.
+ * pane's tint with a brick and count when its panes need the user, and a close ✕ while the pointer or keyboard is on
+ * it. Hidden with one tab. Clicking shows a tab, dragging reorders, right-clicking opens its menu, and double-clicking
+ * or the menu's Rename… turns its label into a field until Enter or Escape. The strip is a tab list: arrow keys, Home
+ * and End move the keyboard between tabs, Enter or Space shows one, Delete closes it and Escape goes back to the pane.
  */
 function tabStrip(strip: HTMLElement, options: TabStripOptions): TabStrip {
   strip.className = "top-bar-tabs";
   strip.hidden = true;
+  strip.setAttribute("role", "tablist");
+  strip.setAttribute("aria-label", "Tabs");
   let entries: TabEntry[] = [];
   let shown = 0;
   let renaming: number | undefined;
+  let lastClick: { index: number; at: number } | undefined;
 
   const entryAt = (x: number, y: number): number | undefined => {
     const tab = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-tab-index]");
     return tab && strip.contains(tab) ? Number(tab.dataset.tabIndex) : undefined;
   };
 
+  const tabAt = (index: number) => strip.querySelector<HTMLElement>(`[role="tab"][data-tab-index="${index}"]`);
+
+  /** The tab that has the keyboard, if one does. */
+  const focusedTab = (): number | undefined => {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active.getAttribute("role") !== "tab" || !strip.contains(active)) {
+      return undefined;
+    }
+    return Number(active.dataset.tabIndex);
+  };
+
+  /** Gives tab `index` the keyboard; it alone is reached by Tab, as one stop for the whole strip. */
+  const focusTab = (index: number) => {
+    strip.querySelectorAll<HTMLElement>('[role="tab"]').forEach((tab) => (tab.tabIndex = -1));
+    const tab = tabAt(index);
+    if (!tab) return;
+    tab.tabIndex = 0;
+    tab.focus();
+  };
+
   const render = () => {
+    // A tab with the keyboard keeps it through the redraw.
+    const focused = focusedTab();
+    const stop = focused !== undefined && focused < entries.length ? focused : shown;
     strip.hidden = entries.length < 2;
     strip.replaceChildren(
       ...entries.map((entry, index) => {
@@ -68,6 +103,10 @@ function tabStrip(strip: HTMLElement, options: TabStripOptions): TabStrip {
         tab.className = "top-bar-tab";
         tab.dataset.tabIndex = String(index);
         tab.toggleAttribute("data-shown", index === shown);
+        tab.setAttribute("role", "tab");
+        tab.setAttribute("aria-selected", String(index === shown));
+        tab.setAttribute("aria-keyshortcuts", "Delete");
+        tab.tabIndex = index === stop ? 0 : -1;
         if (entry.tint !== undefined) {
           tab.dataset.tint = String(entry.tint);
           tab.style.setProperty("--tab-tint", `var(--tint-${entry.tint})`);
@@ -87,13 +126,45 @@ function tabStrip(strip: HTMLElement, options: TabStripOptions): TabStrip {
           const label = document.createElement("span");
           label.className = "top-bar-tab-label";
           label.textContent = entry.label;
-          tab.append(label);
+          tab.append(label, closeButton(index));
           tab.title = entry.label;
+          tab.setAttribute(
+            "aria-label",
+            entry.attention > 0 ? `${entry.label}, ${needYou(entry.attention)}` : entry.label,
+          );
           listen(tab, index);
         }
         return tab;
       }),
     );
+    if (focused !== undefined && stop === focused) tabAt(focused)?.focus();
+  };
+
+  /** Tab `index`'s close ✕, for the pointer; the keyboard closes the tab with Delete. */
+  const closeButton = (index: number): HTMLElement => {
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "top-bar-tab-close";
+    close.tabIndex = -1;
+    close.title = "Close tab";
+    close.setAttribute("aria-hidden", "true");
+    close.innerHTML = ICONS.close;
+    // Not the tab's own press: no show, drag or focus change.
+    close.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+      event.preventDefault();
+    });
+    close.addEventListener("click", (event) => {
+      event.stopPropagation();
+      options.onClose(index);
+    });
+    return close;
+  };
+
+  const startRename = (index: number) => {
+    if (!entries[index]) return;
+    renaming = index;
+    render();
   };
 
   const renameField = (index: number, label: string): HTMLInputElement => {
@@ -149,9 +220,18 @@ function tabStrip(strip: HTMLElement, options: TabStripOptions): TabStrip {
         tab.removeEventListener("pointerup", up);
         tab.removeEventListener("pointercancel", up);
         if (!dragging) {
+          const at = performance.now();
+          if (e.type === "pointerup" && lastClick?.index === index && at - lastClick.at < DOUBLE_CLICK_MS) {
+            // The first click already showed the tab.
+            lastClick = undefined;
+            startRename(index);
+            return;
+          }
+          lastClick = { index, at };
           options.onShow(index);
           return;
         }
+        lastClick = undefined;
         // The capture keeps the dragged tab under the pointer for hit tests, so look past it.
         tab.style.pointerEvents = "none";
         const to = e.type === "pointerup" ? entryAt(e.clientX, e.clientY) : undefined;
@@ -165,6 +245,20 @@ function tabStrip(strip: HTMLElement, options: TabStripOptions): TabStrip {
     });
   };
 
+  strip.addEventListener("keydown", (event) => {
+    const index = focusedTab();
+    // The rename field's keys stay its own, and modified keys are shortcuts.
+    if (index === undefined || event.target !== tabAt(index) || event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = stripKeyTarget(event.key, index, entries.length);
+    if (target !== undefined) focusTab(target);
+    else if (event.key === "Enter" || event.key === " ") options.onShow(index);
+    else if (event.key === "Delete") options.onClose(index);
+    else if (event.key === "Escape") options.onShow(shown);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
   return {
     update: (next, nextShown) => {
       entries = next;
@@ -172,12 +266,13 @@ function tabStrip(strip: HTMLElement, options: TabStripOptions): TabStrip {
       // A rename in progress keeps its field until it ends.
       if (renaming === undefined) render();
     },
-    rename: (index) => {
-      if (!entries[index]) return;
-      renaming = index;
-      render();
-    },
+    rename: startRename,
   };
+}
+
+/** The count of panes that need you, in words. */
+function needYou(count: number): string {
+  return count === 1 ? "1 pane needs you" : `${count} panes need you`;
 }
 
 interface TopBarButton {
@@ -194,6 +289,10 @@ const SVG_OPEN =
 
 const ICONS = {
   newPane: `${SVG_OPEN}<path d="M8 3v10M3 8h10"/></svg>`,
+  // A tab's outline, its label raised on the left, with a plus inside.
+  newTab: `${SVG_OPEN}<path d="M2.5 13.5v-10h5v2h6v8z"/><path d="M8 7.5v4M6 9.5h4"/></svg>`,
+  close: '<svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+    'stroke-linecap="round" aria-hidden="true"><path d="M2.5 2.5l5 5M7.5 2.5l-5 5"/></svg>',
   // A note page with a folded corner and a plus.
   heynote:
     `${SVG_OPEN}<path d="M9.5 2.5h-6v11h9v-8z"/><path d="M9.5 2.5v3h3"/><path d="M8 7.5v4M6 9.5h4"/></svg>`,
@@ -207,10 +306,10 @@ const ICONS = {
 };
 
 /**
- * Fills `bar`, the window's top bar, with the New pane, Heynote, Reset layout and Settings buttons on its right, led
- * by the count of panes that need you (hidden at zero), and the window's tab strip on its left followed by its
- * minimized panes' badges; each pane closes from its own title row. Each button's popover tooltip names it with the
- * platform's shortcut. In the macOS overlay title bar the bar leaves room for the native window buttons and shows the
+ * Fills `bar`, the window's top bar, with the New pane, New tab, Heynote, Reset layout and Settings buttons on its
+ * right, led by the count of panes that need you (hidden at zero), which goes to the oldest of them when clicked, and
+ * the window's tab strip on its left followed by its minimized panes' badges; each pane closes from its own title row.
+ * Each button's popover tooltip names it with the platform's shortcut. In the macOS overlay title bar the bar leaves room for the native window buttons and shows the
  * title, which moves out of the tabs' and badges' way; dragging the bar moves the window.
  */
 export function createTopBar(bar: HTMLElement, options: TopBarOptions): TopBar {
@@ -236,6 +335,7 @@ export function createTopBar(bar: HTMLElement, options: TopBarOptions): TopBar {
 
   const buttons: TopBarButton[] = [
     { name: "New pane", shortcut: ["⌘T", "Ctrl+Shift+T"], icon: ICONS.newPane, action: options.onNewPane },
+    { name: "New tab", shortcut: ["⇧⌘T", "Ctrl+Alt+Shift+T"], icon: ICONS.newTab, action: options.onNewTab },
     { name: "Heynote", icon: ICONS.heynote, action: options.onHeynote },
     {
       name: "Reset layout",
@@ -249,13 +349,18 @@ export function createTopBar(bar: HTMLElement, options: TopBarOptions): TopBar {
   const group = document.createElement("div");
   group.className = "top-bar-actions";
 
-  // The attention count: a brick and the number of marked panes.
-  const count = document.createElement("span");
+  // The attention count: a brick and the number of marked panes. Clicking it goes to the oldest, as the shortcut does.
+  const count = document.createElement("button");
   const countNumber = document.createElement("span");
   const countTip = document.createElement("span");
   if (options.attentionCount) {
+    count.type = "button";
     count.className = "top-bar-button top-bar-attention";
     count.hidden = true;
+    // Like the other buttons, it leaves the keyboard in the focused pane.
+    count.tabIndex = -1;
+    count.addEventListener("mousedown", (event) => event.preventDefault());
+    count.addEventListener("click", options.onAttention);
     const brick = document.createElement("span");
     brick.className = "pane-chip-brick";
     brick.setAttribute("aria-hidden", "true");
@@ -302,7 +407,7 @@ export function createTopBar(bar: HTMLElement, options: TopBarOptions): TopBar {
     setAttentionCount: (n) => {
       count.hidden = n <= 0;
       countNumber.textContent = String(n);
-      countTip.textContent = n === 1 ? "1 pane needs you" : `${n} panes need you`;
+      countTip.textContent = `${needYou(n)}: go to ${n === 1 ? "it" : "the oldest"}`;
       count.setAttribute("aria-label", countTip.textContent);
     },
     tabs,
