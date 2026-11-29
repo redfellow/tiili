@@ -1,6 +1,6 @@
 // @harvaaja-test-tier: fast
 import { describe, expect, it } from "vitest";
-import { chipLabel, folderName, placeLabel, type PaneCwd } from "./paneChip";
+import { chipLabel, folderName, paneIndexLabel, placeLabel, type PaneCwd } from "./paneChip";
 
 // [path, folder name the neutral chip shows]
 const cases: [string, string][] = [
@@ -50,5 +50,16 @@ const places: [string, Pick<PaneCwd, "cwd" | "repo" | "host">, string][] = [
 describe("placeLabel", () => {
   it.each(places)("%s", (_, place, expected) => {
     expect(placeLabel(place)).toBe(expected);
+  });
+});
+
+describe("paneIndexLabel", () => {
+  it("Pane numbers: grid index 0 to 8 show as 1 to 9, the keys ⌘1–⌘9 (Alt+1–Alt+9) focus", () => {
+    expect([0, 1, 8].map(paneIndexLabel)).toEqual(["1", "2", "9"]);
+  });
+
+  it("Pane numbers: a tenth pane, which no key focuses, shows none", () => {
+    expect(paneIndexLabel(9)).toBeUndefined();
+    expect(paneIndexLabel(-1)).toBeUndefined();
   });
 });

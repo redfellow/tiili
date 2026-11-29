@@ -107,6 +107,8 @@ export interface TabMovePayload {
 
 /** The Shell menu's tab items, which the "pane" event names: New Tab, Next and Previous Tab, Move Pane to Next or Previous Tab. */
 export type TabMenuId = "tabNew" | "tabNext" | "tabPrevious" | "tabMoveNext" | "tabMovePrevious";
+/** The macOS Shell menu's focus items. */
+export type FocusMenuId = "focusLeft" | "focusRight" | "focusUp" | "focusDown" | "focusNext" | "focusPrevious";
 
 /** Moving panes between windows, where the backend has more than one window. */
 export interface PaneMoves {
@@ -187,7 +189,7 @@ export interface SettingsWindows {
  */
 export interface AppEvents {
   clipboard: "copy" | "paste" | "selectAll" | "find" | "findNext" | "findPrevious";
-  pane: "new" | "close" | "moveToNewWindow" | "zen" | TabMenuId;
+  pane: "new" | "close" | "moveToNewWindow" | "zen" | "minimize" | "restoreMinimized" | TabMenuId | FocusMenuId;
   "new-window": undefined;
   "move-to-window": string;
   "pane-arrive": { token: string };

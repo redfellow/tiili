@@ -4,6 +4,7 @@ import {
   addPane,
   changedPanes,
   emptyLayout,
+  focusNeighbour,
   move,
   removePane,
   reset,
@@ -153,6 +154,41 @@ describe("re-flow", () => {
 
   it("Close keeps the order of the remaining panes", () => {
     expect(removePane(opened(4), 2).order).toEqual([1, 3, 4]);
+  });
+});
+
+describe("focusNeighbour", () => {
+  // [name, layout, from, direction, pane that takes the focus]
+  const uneven: LayoutState = { ...opened(5), colSizes: [0.2, 0.2, 0.6] };
+  const cases: [string, LayoutState, number, Direction, number | undefined][] = [
+    ["2×2: right of pane 1 is pane 2", opened(4), 1, "right", 2],
+    ["2×2: below pane 1 is pane 3", opened(4), 1, "down", 3],
+    ["2×2: above pane 4 is pane 2", opened(4), 4, "up", 2],
+    ["2×2: left of pane 4 is pane 3", opened(4), 4, "left", 3],
+    ["Edge: nothing left of pane 1", opened(4), 1, "left", undefined],
+    ["Edge: nothing above pane 2", opened(4), 2, "up", undefined],
+    ["Edge: nothing right of a row's last pane", opened(3), 3, "right", undefined],
+    ["Columns: right of pane 1 is the touching pane 2, not pane 3", opened(3), 1, "right", 2],
+    // 5 panes: 1 2 3 over a short last row of 4 and 5, each half the width.
+    ["Short last row: below pane 1 is pane 4", opened(5), 1, "down", 4],
+    ["Short last row: below pane 3 is pane 5", opened(5), 3, "down", 5],
+    ["Short last row: below the middle pane, which both halves share equally, is the first, pane 4", opened(5), 2, "down", 4],
+    ["Short last row: above pane 5 is pane 3, whose centre is nearest", opened(5), 5, "up", 3],
+    ["Short last row: above pane 4 is pane 1", opened(5), 4, "up", 1],
+    ["Short last row: right of pane 4 is pane 5 in its own row, not pane 3 above", opened(5), 4, "right", 5],
+    ["Short last row: nothing below the last row", opened(5), 5, "down", undefined],
+    // Resized columns 0.2, 0.2, 0.6 over the halves 0–0.5 and 0.5–1.
+    ["Resized: above pane 4 (0–0.5) is pane 2, the nearest of the three it shares columns with", uneven, 4, "up", 2],
+    ["Resized: above pane 5 (0.5–1) is pane 3, the only one sharing its columns", uneven, 5, "up", 3],
+    ["Resized: below pane 2 (0.2–0.4) is pane 4, which shares its columns", uneven, 2, "down", 4],
+    ["Resized: below pane 3 (0.4–1) is pane 5, nearer than pane 4", uneven, 3, "down", 5],
+    ["Rows: below pane 1 is pane 2", setMode(opened(3), "rows"), 1, "down", 2],
+    ["Rows: nothing right of a stacked pane", setMode(opened(3), "rows"), 2, "right", undefined],
+    ["One pane: nowhere to go", opened(1), 1, "right", undefined],
+    ["A pane not in the layout goes nowhere", opened(4), 9, "right", undefined],
+  ];
+  it.each(cases)("%s", (_name, state, from, dir, expected) => {
+    expect(focusNeighbour(state, from, dir)).toBe(expected);
   });
 });
 

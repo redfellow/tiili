@@ -73,6 +73,11 @@ export interface BehaviourSettings {
    * with ⌘C and leaves Ctrl+C to the shell either way.
    */
   ctrlCCopy: CtrlCCopy;
+  /**
+   * Whether Alt+1–Alt+9 and Alt+arrows focus panes on Windows and Linux; off, they reach the program in the pane, as
+   * readline's digit argument or irssi's and WeeChat's window keys. macOS focuses with ⌘1–⌘9 and ⌥⌘+arrow either way.
+   */
+  altFocusesPanes: boolean;
 }
 
 export const CTRL_V_PASTE = ["auto", "on", "off"] as const;
@@ -209,7 +214,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tiling: { layout: "grid" },
   responsive: { enabled: true, strength: 0.5 },
   behaviour: { hoverHighlight: true, startupSplash: true, scrollback: 10000, restoreScrollback: true, ctrlVPaste: "auto",
-    ctrlCCopy: "auto" },
+    ctrlCCopy: "auto", altFocusesPanes: true },
   zen: { width: 140 },
   inactive: { opacity: 0.82, desaturate: false },
   appIcon: "system",
@@ -312,6 +317,10 @@ export function normalize(value: unknown): Settings {
       ctrlCCopy: CTRL_C_COPY.includes(behaviour.ctrlCCopy as CtrlCCopy)
         ? (behaviour.ctrlCCopy as CtrlCCopy)
         : DEFAULT_SETTINGS.behaviour.ctrlCCopy,
+      altFocusesPanes:
+        typeof behaviour.altFocusesPanes === "boolean"
+          ? behaviour.altFocusesPanes
+          : DEFAULT_SETTINGS.behaviour.altFocusesPanes,
     },
     zen: { width: number(zen.width, DEFAULT_SETTINGS.zen.width, ZEN_WIDTH_RANGE) },
     inactive: {

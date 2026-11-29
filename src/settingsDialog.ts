@@ -634,7 +634,7 @@ function terminalRun(prompt: PromptSegment[][], command: string, output: HTMLEle
 
 /**
  * Builds the settings form: tabs for Style (Theme, Prompt, Terminal), Typography (Font), Panes (Tiling, Panes),
- * Keyboard (Clipboard), Notifications (Attention), General (Shell, App) and Integrations (Coding agents, Remote shells)
+ * Keyboard (Clipboard, and Pane focus on Windows and Linux), Notifications (Attention), General (Shell, App) and Integrations (Coding agents, Remote shells)
  * at the top, a live preview under them on Style and Typography, the selected tab's body, which alone scrolls, and a
  * footer with Reset to defaults, any error, Cancel and Save. Every
  * change applies at once as a preview; only Save writes it, and Cancel and Esc go back to the opening settings. Either
@@ -689,6 +689,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const restoreScrollback = element("input", { type: "checkbox", name: "restoreScrollback" });
   const ctrlVPaste = element("input", { type: "checkbox", name: "ctrlVPaste" });
   const ctrlCCopy = element("input", { type: "checkbox", name: "ctrlCCopy" });
+  const altFocusesPanes = element("input", { type: "checkbox", name: "altFocusesPanes" });
   scrollback.setAttribute("aria-label", "Scrollback lines");
   const zenWidth = numberInput("zenWidth", ZEN_WIDTH_RANGE);
   zenWidth.setAttribute("aria-label", "Zen width in columns");
@@ -904,6 +905,16 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
             "selection; with nothing selected it interrupts as usual. Off, Ctrl+C always interrupts. On by default " +
             "on Windows, off on Linux.")),
       ])),
+    // macOS focuses panes with ⌘ keys, which programs in the pane never get, so there is no choice.
+    ...(options.platform === "macos" ? [] : [
+      section("Pane focus", undefined,
+        row("Alt keys", check(altFocusesPanes, "Alt+1–9 and Alt+arrows focus panes"),
+          infoButton("Alt keys",
+            "With this on, Alt+1 to Alt+9 focus pane 1 to 9 and Alt+arrows the pane on that side. Off, they go to " +
+            "the program in the pane, as the digit argument in the shell or window switching in irssi and WeeChat. " +
+            "Ctrl+Shift+] and Ctrl+Shift+[ focus the next and previous pane either way.")),
+      ),
+    ]),
   ];
 
   const notificationFields = [
@@ -1103,6 +1114,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     restoreScrollback.checked = settings.behaviour.restoreScrollback;
     ctrlVPaste.checked = ctrlVPastes(settings.behaviour.ctrlVPaste, options.platform);
     ctrlCCopy.checked = ctrlCCopies(settings.behaviour.ctrlCCopy, options.platform);
+    altFocusesPanes.checked = settings.behaviour.altFocusesPanes;
     zenWidth.value = String(settings.zen.width);
     updatesAuto.checked = settings.updates.autoCheck;
     appIcon.set(settings.appIcon);
@@ -1139,6 +1151,8 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       restoreScrollback: restoreScrollback.checked,
       ctrlVPaste: ctrlVPasteFor(ctrlVPaste.checked, options.platform),
       ctrlCCopy: ctrlCCopyFor(ctrlCCopy.checked, options.platform),
+      // On macOS the checkbox is not shown and keeps the saved value.
+      altFocusesPanes: altFocusesPanes.checked,
     },
     zen: { width: zenWidth.valueAsNumber },
     inactive: { opacity: inactiveOpacity.input.valueAsNumber, desaturate: inactiveDesaturate.checked },

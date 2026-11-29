@@ -159,7 +159,7 @@ The settings dialogue SHALL show seven tabs, Style, Typography, Panes, Keyboard,
 - **THEN** the Style tab is selected
 
 ### Requirement: Settings tab contents
-Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Tiling and Panes. Keyboard SHALL hold Clipboard. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
+Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Tiling and Panes. Keyboard SHALL hold Clipboard, and Pane focus on Windows and Linux. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
 
 #### Scenario: Panes tab sections
 - **WHEN** the user opens the Panes tab
@@ -167,11 +167,11 @@ Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the 
 
 #### Scenario: Keyboard tab on Windows and Linux
 - **WHEN** the user opens the Keyboard tab on Windows or Linux
-- **THEN** its Clipboard section shows the "Ctrl+V pastes" and "Ctrl+C copies a selection" checkboxes
+- **THEN** its Clipboard section shows the "Ctrl+V pastes" and "Ctrl+C copies a selection" checkboxes, and its Pane focus section the "Alt+1–9 and Alt+arrows focus panes" checkbox
 
 #### Scenario: Keyboard tab on macOS
 - **WHEN** the user opens the Keyboard tab on macOS
-- **THEN** its Clipboard section says ⌘C copies and ⌘V pastes, and shows no Ctrl+V or Ctrl+C checkbox
+- **THEN** its Clipboard section says ⌘C copies and ⌘V pastes, and shows no Ctrl+V or Ctrl+C checkbox and no Pane focus section
 
 #### Scenario: General tab sections
 - **WHEN** the user opens the General tab
@@ -184,6 +184,17 @@ Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the 
 #### Scenario: Integrations tab marks coding agents experimental
 - **WHEN** the user opens the Integrations tab
 - **THEN** the Coding agents heading carries an "EXPERIMENTAL" tag with a line under it saying the integrations hook into each agent's own configuration and may change with a new agent version
+
+### Requirement: Alt keys focus panes setting
+On Windows and Linux an "Alt+1–9 and Alt+arrows focus panes" setting, saved as `behaviour.altFocusesPanes` and on by default, SHALL decide whether Alt+1–Alt+9 and Alt+arrows focus panes and holding Alt shows the pane numbers. Off, those keys SHALL reach the program in the pane (readline's digit argument, irssi's and WeeChat's window keys); Ctrl+Shift+] and Ctrl+Shift+[ SHALL still focus the next and previous pane. macOS SHALL show no such setting.
+
+#### Scenario: Alt keys turned off
+- **WHEN** the user turns the setting off on Linux and presses Alt+2 with two panes open
+- **THEN** the shell receives Alt+2 and the focus stays
+
+#### Scenario: Alt keys on by default
+- **WHEN** the setting was never changed and the user presses Alt+2 on Windows with two panes open
+- **THEN** the second pane gets focus and the shell receives nothing
 
 ### Requirement: Tiling setting
 The Panes tab SHALL have Tiling cards, each with an icon above its label: Grid (default), Wide grid, Tall grid, Side by side and Stacked, with the hint "How panes are arranged as you open and close them." behind an info button. Choosing a mode SHALL re-lay out the open panes live, and the mode SHALL be saved with the settings. A missing or invalid saved mode SHALL fall back to Grid.
