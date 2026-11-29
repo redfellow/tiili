@@ -39,7 +39,7 @@ Panes SHALL be laid out in a grid whose column count for n panes depends on the 
 The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and Linux, close the focused pane with ⌘W / Ctrl+Shift+W, and focus pane N (1–9) of the shown tab with ⌘N on macOS and Alt+N on Windows and Linux. The digit SHALL be read from the physical key, so layouts that type digits with Shift (AZERTY) work too. Clicking a pane SHALL focus it. Closing the last pane SHALL close the window.
 
 #### Scenario: Open and close
-- **WHEN** the user presses the platform's new-terminal shortcut, then the close shortcut
+- **WHEN** the user presses the platform's new-pane shortcut, then the close shortcut
 - **THEN** a new focused pane appears, and then it closes and the layout re-flows
 
 #### Scenario: Focus by number

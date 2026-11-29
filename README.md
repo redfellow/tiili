@@ -118,19 +118,20 @@ never.
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
-| New terminal | ⌘T | Ctrl+Shift+T |
-| Close terminal | ⌘W | Ctrl+Shift+W |
-| Focus terminal 1–9 | ⌘1–⌘9 | Alt+1–Alt+9 |
+| New pane | ⌘T | Ctrl+Shift+T |
+| Close pane | ⌘W | Ctrl+Shift+W |
+| Minimize pane | ⇧⌘M | Ctrl+Shift+M |
+| Restore the pane minimized last | ⌥⇧⌘M | Ctrl+Alt+Shift+M |
+
+### Focus
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Focus pane 1–9 | ⌘1–⌘9 | Alt+1–Alt+9 |
 | Focus the pane on that side | ⌥⌘ + arrow | Alt + arrow |
 | Focus the next pane | ⌘] | Ctrl+Shift+] |
 | Focus the previous pane | ⌘[ | Ctrl+Shift+[ |
-| Focus the terminal that needs you | ⌘J | Ctrl+Shift+J |
-| Move pane | ⌃⌘ + arrow | Ctrl+Alt+Shift + arrow |
-| Reset grid | ⌃⌘0 | Ctrl+Alt+Shift+0 |
-| Minimize pane | ⇧⌘M | Ctrl+Shift+M |
-| Restore the pane minimized last | ⌥⇧⌘M | Ctrl+Alt+Shift+M |
-| New window | ⌘N | Ctrl+Shift+N |
-| Move pane to a new window | ⌃⌘N | Ctrl+Alt+Shift+N |
+| Focus the pane that needs you | ⌘J | Ctrl+Shift+J |
 
 ### Tabs
 
@@ -142,26 +143,41 @@ never.
 | Move pane to the next tab | ⌃⇧⌘] | Ctrl+Shift+PageDown |
 | Move pane to the previous tab | ⌃⇧⌘[ | Ctrl+Shift+PageUp |
 
-### Find
+### Layout
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
-| Find | ⌘F | Ctrl+Shift+F |
-| Next match | ⌘G | F3 |
-| Previous match | ⇧⌘G | Shift+F3 |
+| Move pane | ⌃⌘ + arrow | Ctrl+Alt+Shift + arrow |
+| Reset layout | ⌃⌘0 | Ctrl+Alt+Shift+0 |
 
-### View and edit
+### Clipboard and find
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
 | Copy | ⌘C | Ctrl+Shift+C |
 | Paste | ⌘V | Ctrl+Shift+V |
 | Select all | ⌘A | Ctrl+Shift+A |
+| Find | ⌘F | Ctrl+Shift+F |
+| Next match | ⌘G | F3 |
+| Previous match | ⇧⌘G | Shift+F3 |
+
+### View
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Zen mode | ⇧⌘Enter | Ctrl+Shift+Enter |
 | Larger text | ⌘= | Ctrl+= |
 | Smaller text | ⌘− | Ctrl+− |
 | Reset text size | ⌘0 | Ctrl+0 |
-| Zen mode | ⇧⌘Enter | Ctrl+Shift+Enter |
+
+### Window and app
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| New window | ⌘N | Ctrl+Shift+N |
+| Move pane to a new window | ⌃⌘N | Ctrl+Alt+Shift+N |
 | Settings | ⌘, | Ctrl+, |
+| Keyboard shortcuts | ⌘/ | Ctrl+Shift+/ |
 
 <!-- end generated:shortcuts -->
 

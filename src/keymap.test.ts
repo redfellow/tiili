@@ -11,6 +11,7 @@ import {
   minimizeAction,
   paneAction,
   settingsShortcut,
+  shortcutsShortcut,
   tabAction,
   type ClipboardAction,
   type FindAction,
@@ -266,6 +267,28 @@ const settingsCases: [string, Platform, KeyChord, "settings" | null][] = [
 describe("settingsShortcut", () => {
   it.each(settingsCases)("%s", (_name, platform, event, expected) => {
     expect(settingsShortcut(event, platform)).toBe(expected);
+  });
+});
+
+const sheetCases: [string, Platform, KeyChord, "shortcuts" | null][] = [
+  ["Keyboard Shortcuts: ⌘/ on macOS", "macos", chord("/", { metaKey: true, code: "Slash" }), "shortcuts"],
+  ["Keyboard Shortcuts: ⇧⌘7, which types / on a Finnish Mac", "macos",
+    chord("/", { metaKey: true, shiftKey: true, code: "Digit7" }), "shortcuts"],
+  ["Keyboard Shortcuts: Ctrl+Shift+/ (Ctrl+?) on Windows", "windows",
+    chord("?", { ctrlKey: true, shiftKey: true, code: "Slash" }), "shortcuts"],
+  ["Keyboard Shortcuts: Ctrl+Shift+7, which types / on a Finnish keyboard, on Linux", "linux",
+    chord("/", { ctrlKey: true, shiftKey: true, code: "Digit7" }), "shortcuts"],
+  ["Linux: plain Ctrl+/ (the shell's undo) reaches the shell", "linux", chord("/", { ctrlKey: true, code: "Slash" }), null],
+  ["macOS: ⇧⌘/ (⌘?, the Help menu's search) is not the shortcut", "macos",
+    chord("?", { metaKey: true, shiftKey: true, code: "Slash" }), null],
+  ["macOS: ⌘ with the numpad's / is not the shortcut", "macos", chord("/", { metaKey: true, code: "NumpadDivide" }), null],
+  ["Windows: Ctrl+Alt+Shift+/ is not the shortcut", "windows",
+    chord("?", { ctrlKey: true, altKey: true, shiftKey: true, code: "Slash" }), null],
+];
+
+describe("shortcutsShortcut", () => {
+  it.each(sheetCases)("%s", (_name, platform, event, expected) => {
+    expect(shortcutsShortcut(event, platform)).toBe(expected);
   });
 });
 

@@ -1913,6 +1913,106 @@ dialog.update-dialog {
   color: var(--muted);
 }
 
+/* The Keyboard Shortcuts sheet (src/shortcutSheet.ts): the dialogues' surface, a filter field, then the groups in a
+   sunken list that scrolls, each row an action with its key caps on the right. */
+dialog.shortcut-sheet {
+  width: min(560px, calc(100vw - var(--space-6)));
+  height: min(640px, calc(100vh - var(--space-6)));
+}
+
+dialog.shortcut-sheet[open] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.shortcut-sheet .shortcut-sheet-filter {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+}
+
+.shortcut-sheet-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--space-3) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+}
+
+.shortcut-sheet-group h3 {
+  margin: var(--space-3) 0 var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.shortcut-sheet-group dl {
+  margin: 0;
+}
+
+.shortcut-sheet-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  border-top: 1px solid var(--line);
+}
+
+.shortcut-sheet-row:first-child {
+  border-top: 0;
+}
+
+.shortcut-sheet-row dt {
+  min-width: 0;
+}
+
+.shortcut-sheet-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  margin: 0;
+  color: var(--muted);
+  text-align: right;
+}
+
+.shortcut-sheet-keys kbd {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--fg);
+  font: 500 var(--text-label)/18px var(--font-mono);
+  white-space: nowrap;
+}
+
+.shortcut-sheet-note {
+  flex-basis: 100%;
+  font-size: var(--text-label);
+}
+
+.shortcut-sheet-empty {
+  flex: 1;
+  margin: 0;
+  color: var(--muted);
+}
+
+.shortcut-sheet-list[hidden],
+.shortcut-sheet-empty[hidden] {
+  display: none;
+}
+
 /* Confirming a link whose scheme tiili doesn't open on its own: the full URI in a sunken block. */
 dialog.link-dialog {
   width: min(480px, calc(100vw - var(--space-6)));
@@ -2030,7 +2130,7 @@ dialog.link-dialog {
   opacity: 0.6;
 }
 
-/* Right-click menu of the browser dev server; the app shows a native one. */
+/* The HTML right-click menu (src/context-menu.ts): the minimized badges' menu, and every menu in the browser preview. */
 
 .context-menu {
   position: fixed;
@@ -2046,7 +2146,11 @@ dialog.link-dialog {
   font: 400 var(--text-terminal)/1.4 var(--font-sans);
 }
 
+/* An item: its label, and its shortcut on the right. The pointer moves the keyboard focus, so one item is lit. */
 .context-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-5);
   padding: var(--space-1) var(--space-3);
   border: 0;
   border-radius: var(--radius-control);
@@ -2057,11 +2161,30 @@ dialog.link-dialog {
   cursor: pointer;
 }
 
-.context-menu-item:hover,
-.context-menu-item:focus-visible {
+.context-menu-item:focus {
   background: var(--accent);
   color: var(--on-accent);
   outline: none;
+}
+
+/* A submenu's label above its items, which are indented under it. */
+.context-menu-heading {
+  padding: var(--space-1) var(--space-3) 0;
+  color: var(--muted);
+  font-size: var(--text-label);
+}
+
+.context-menu-item[data-sub] {
+  padding-left: var(--space-5);
+}
+
+.context-menu-hint {
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.context-menu-item:focus .context-menu-hint {
+  color: inherit;
 }
 
 .context-menu-separator {

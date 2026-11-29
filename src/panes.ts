@@ -3,6 +3,7 @@ import type {
   Backend,
   BusyEverywhere,
   FocusMenuId,
+  LayoutMenuId,
   MenuItem,
   MovePayload,
   PaneLaunch,
@@ -12,6 +13,7 @@ import type {
   SessionId,
   TabMenuId,
   TabMovePayload,
+  ZoomMenuId,
 } from "./backend";
 import { attachClipboardMenus, handleClipboardKey } from "./clipboard";
 import { confirmClose } from "./closeDialog";
@@ -27,6 +29,7 @@ import {
   minimizeAction,
   paneAction,
   settingsShortcut,
+  shortcutsShortcut,
   tabAction,
   zenAction,
   wheelZoom,
@@ -68,6 +71,8 @@ import {
 } from "./session";
 import { ctrlCCopies, ctrlVPastes, type ConfirmClose, type Settings } from "./settings";
 import { zoomedSize } from "./responsive";
+import { menuChord } from "./shortcutSheet";
+import type { ShortcutAction } from "./shortcuts";
 import { give, Tab, type Pane, type TabHooks } from "./tab";
 import {
   badgeCount,
@@ -97,6 +102,20 @@ const FOCUS_MENU_ACTIONS: Readonly<Record<FocusMenuId, FocusAction>> = {
   focusDown: { towards: "down" },
   focusNext: "next",
   focusPrevious: "previous",
+};
+/** The layout action each of the macOS Shell menu's Move Pane ▸ items and the View menu's Reset Layout carries out. */
+const LAYOUT_MENU_ACTIONS: Readonly<Record<LayoutMenuId, LayoutAction>> = {
+  moveLeft: { move: "left" },
+  moveRight: { move: "right" },
+  moveUp: { move: "up" },
+  moveDown: { move: "down" },
+  resetLayout: "reset",
+};
+/** The zoom action each of the macOS View menu's text size items carries out. */
+const ZOOM_MENU_ACTIONS: Readonly<Record<ZoomMenuId, ZoomAction>> = {
+  zoomIn: "in",
+  zoomOut: "out",
+  zoomReset: "reset",
 };
 /** The tab action each of the macOS Shell menu's tab items carries out. */
 const TAB_MENU_ACTIONS: Partial<Record<TabMenuId, TabAction>> = {
@@ -223,6 +242,7 @@ export class Panes {
     private readonly openSettings: () => void,
     private readonly saveZenWidth: (columns: number) => Promise<void>,
     private readonly saveConfirmClose: (value: ConfirmClose) => Promise<void>,
+    private readonly openShortcuts: () => void,
   ) {
     this.tabHooks = {
       rendered: () => {
@@ -257,8 +277,8 @@ export class Panes {
    * Sets up the panes in `root`, with the menus and shortcuts that act on them. Every pane is styled by
    * `settings()`; the settings shortcut and the right-click menu's Settings… item call `openSettings`, a Zen
    * edge drag saves the new Zen width through `saveZenWidth`, and "Don't ask again" in the close dialog saves
-   * Confirm closing as never through `saveConfirmClose`. Shells, clipboard, menus and the window come from
-   * `backend`.
+   * Confirm closing as never through `saveConfirmClose`. The Keyboard Shortcuts shortcut and menu item call
+   * `openShortcuts`, which opens the sheet or closes it. Shells, clipboard, menus and the window come from `backend`.
    */
   static async create(
     backend: Backend,
@@ -268,8 +288,11 @@ export class Panes {
     openSettings: () => void,
     saveZenWidth: (columns: number) => Promise<void>,
     saveConfirmClose: (value: ConfirmClose) => Promise<void>,
+    openShortcuts: () => void,
   ): Promise<Panes> {
-    const panes = new Panes(backend, root, platform, settings, openSettings, saveZenWidth, saveConfirmClose);
+    const panes = new Panes(
+      backend, root, platform, settings, openSettings, saveZenWidth, saveConfirmClose, openShortcuts,
+    );
     await backend.onAppEvent(PANE_CWD_EVENT, (place) => panes.onCwd(place));
     await backend.onAppEvent(PANE_COMMAND_EVENT, (command) => panes.onCommand(command));
     if (backend.attention) {
@@ -283,7 +306,6 @@ export class Panes {
       backend,
       () => panes.current()?.terminal?.term,
       platform,
-      openSettings,
       (action) => {
         const failed = (error: unknown) => showError(clipboardFailureMessage(action, error), error);
         // While the find bar's field has the keyboard, the Edit menu's Copy, Paste and Select All act on it.
@@ -367,12 +389,17 @@ export class Panes {
       await backend.onAppEvent("pane", (payload) => {
         const tab = TAB_MENU_ACTIONS[payload as TabMenuId];
         const focus = FOCUS_MENU_ACTIONS[payload as FocusMenuId];
+        const layout = LAYOUT_MENU_ACTIONS[payload as LayoutMenuId];
+        const zoom = ZOOM_MENU_ACTIONS[payload as ZoomMenuId];
         if (payload === "zen") panes.toggleZen();
         else if (payload === "minimize") panes.minimizeCurrent();
         else if (payload === "restoreMinimized") panes.restoreLast();
+        else if (payload === "attentionNext") backend.attention?.next().catch(() => undefined);
         else if (tab) panes.actTab(tab);
         else if (focus) panes.actFocus(focus);
-        else panes.act({ type: payload as "new" | "close" | "moveToNewWindow" });
+        else if (layout) panes.actLayout(layout);
+        else if (zoom) panes.zoomCurrent(zoom);
+        else panes.act({ type: payload as "new" | "close" | "moveToNewWindow" | "heynote" });
       });
       // The Shell menu's New Window (⌘N), sent to the focused window only.
       await backend.onAppEvent("new-window", () => panes.act({ type: "newWindow" }));
@@ -906,16 +933,27 @@ export class Panes {
     await this.backend.newWindow(await this.currentCwd());
   }
 
+  /** A right-click menu item carrying out `action`, shown with the platform's chord for `shortcut`. */
+  private menuItem(label: string, shortcut: ShortcutAction, action: () => void): MenuItem {
+    const accelerator = menuChord(shortcut, this.platform);
+    return { label, action, ...(accelerator ? { accelerator } : {}) };
+  }
+
   /**
-   * The right-click menu's tab and move items: New Tab, which opens a tab with a fresh pane; Move to Tab ▸ with the
-   * window's other tabs and, when the tab has more than one pane, New Tab; Move to New Window; and Move to Window ▸
-   * when other windows are open.
+   * The right-click menu's items after Copy, Paste and Select All, each with its shortcut: Find…; New Pane, New Tab,
+   * Move to Tab ▸ (the window's other tabs and, when the tab has more than one pane, New Tab), Move to New Window and
+   * Move to Window ▸ (when other windows are open); Zen Mode and Minimize Pane when the tab has more than one pane;
+   * Settings… and Keyboard Shortcuts…; then Close Pane.
    */
   private async menuItems(): Promise<MenuItem[]> {
     const pane = this.current();
     const items: MenuItem[] = [
       { separator: true },
-      { label: "New Tab", action: () => this.newTab().catch((error: unknown) => this.report(error)) },
+      this.menuItem("Find…", "find:find", () => this.find("find")),
+      { separator: true },
+      this.menuItem("New Pane", "pane:new", () => this.act({ type: "new" })),
+      this.menuItem("New Tab", "tab:new", () =>
+        this.newTab().catch((error: unknown) => this.report(error, "Couldn't open a new tab."))),
     ];
     if (pane) {
       const labels = this.tabs.map((tab) => tabLabel(tab.name, tab.current()?.chip.textContent ?? ""));
@@ -930,18 +968,33 @@ export class Panes {
       if (others.length > 0) items.push({ label: "Move to Tab", items: others });
     }
     const moves = this.backend.moves;
-    if (!moves) return items;
-    const windows = await moves.list().catch(() => []);
-    items.push({ label: "Move to New Window", action: () => this.act({ type: "moveToNewWindow" }) });
-    if (windows.length > 0) {
-      items.push({
-        label: "Move to Window",
-        items: menuEntries(windows).map(({ label, text }) => ({
-          label: text,
-          action: () => this.movePane(label).catch((error: unknown) => this.report(error)),
-        })),
-      });
+    if (moves) {
+      const windows = await moves.list().catch(() => []);
+      items.push(this.menuItem("Move to New Window", "pane:moveToNewWindow", () => this.act({ type: "moveToNewWindow" })));
+      if (windows.length > 0) {
+        items.push({
+          label: "Move to Window",
+          items: menuEntries(windows).map(({ label, text }) => ({
+            label: text,
+            action: () => this.movePane(label).catch((error: unknown) => this.report(error, MOVE_FAILED)),
+          })),
+        });
+      }
     }
+    if (pane && this.tab.panes.length > 1) {
+      const zen = this.tab.zen === pane.id ? "Leave Zen Mode" : "Zen Mode";
+      items.push(
+        { separator: true },
+        this.menuItem(zen, "zen", () => this.toggleZen()),
+        this.menuItem("Minimize Pane", "minimize:pane", () => this.minimizeCurrent()),
+      );
+    }
+    items.push(
+      { separator: true },
+      this.menuItem("Settings…", "settings", () => this.openSettings()),
+      this.menuItem("Keyboard Shortcuts…", "shortcuts", () => this.openShortcuts()),
+    );
+    if (pane) items.push({ separator: true }, this.menuItem("Close Pane", "pane:close", () => this.act({ type: "close" })));
     return items;
   }
 
@@ -1940,6 +1993,12 @@ export class Panes {
     return false;
   }
 
+  /** Zooms the focused pane's text, as the zoom keys do; nothing in a Heynote pane. */
+  zoomCurrent(action: ZoomAction): void {
+    const pane = this.current();
+    if (pane) this.zoom(pane, action);
+  }
+
   /**
    * Steps the focused terminal pane's zoom offset one pixel in or out, or back to 0, keeping its size within the
    * zoom range, then refits it so its shell gets the new size.
@@ -1961,7 +2020,7 @@ export class Panes {
   }
 
   /**
-   * Carries out a layout, focus, tab, next-pane, settings, minimize, Zen, pane, zoom or find shortcut on keydown. Returns true when
+   * Carries out a layout, focus, tab, next-pane, settings, shortcuts sheet, minimize, Zen, pane, zoom or find shortcut on keydown. Returns true when
    * `event` is one of those keys, which then must not reach the pane's shell, its find bar's field or Heynote. Zoom and find
    * keys act only in terminal panes; in a Heynote pane they reach Heynote, whose own search the find keys open.
    */
@@ -2007,6 +2066,14 @@ export class Panes {
       if (!this.viaMenu() && event.type === "keydown") {
         event.preventDefault();
         this.openSettings();
+      }
+      return true;
+    }
+    if (shortcutsShortcut(event, this.platform)) {
+      // In the macOS app the Help menu's ⌘/ opens the sheet; here the key is only kept from the shell.
+      if (!this.viaMenu() && event.type === "keydown") {
+        event.preventDefault();
+        this.openShortcuts();
       }
       return true;
     }

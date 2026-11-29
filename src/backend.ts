@@ -5,6 +5,7 @@ import type { ResolvedPath } from "./links";
 import type { PaneCommand, PaneCwd } from "./paneChip";
 import type { Restored, TabState } from "./session";
 import type { AppIcon, PromptId, Settings } from "./settings";
+import type { ChordSpec } from "./shortcuts";
 import type { WindowEntry } from "./windowMenu";
 
 /** Identifies one shell session of a backend. */
@@ -73,9 +74,12 @@ export interface PaneControl {
   setOrder(tabs: SessionId[][], minimized: SessionId[]): Promise<void>;
 }
 
-/** An item of the right-click menu: a labelled action, a separator line, or a labelled submenu of more items. */
+/**
+ * An item of the right-click menu: a labelled action, shown with `accelerator`, its shortcut, when it has one; a
+ * separator line; or a labelled submenu of more items.
+ */
 export type MenuItem =
-  | { label: string; action: () => void }
+  | { label: string; action: () => void; accelerator?: ChordSpec }
   | { separator: true }
   | { label: string; items: MenuItem[] };
 
@@ -109,6 +113,10 @@ export interface TabMovePayload {
 export type TabMenuId = "tabNew" | "tabNext" | "tabPrevious" | "tabMoveNext" | "tabMovePrevious";
 /** The macOS Shell menu's focus items. */
 export type FocusMenuId = "focusLeft" | "focusRight" | "focusUp" | "focusDown" | "focusNext" | "focusPrevious";
+/** The macOS Shell menu's Move Pane ▸ items and the View menu's Reset Layout. */
+export type LayoutMenuId = "moveLeft" | "moveRight" | "moveUp" | "moveDown" | "resetLayout";
+/** The macOS View menu's text size items. */
+export type ZoomMenuId = "zoomIn" | "zoomOut" | "zoomReset";
 
 /** Moving panes between windows, where the backend has more than one window. */
 export interface PaneMoves {
@@ -201,7 +209,8 @@ export interface SettingsWindows {
 }
 
 /**
- * Events the app sends this window: native menu items (when this window is focused), the app menu's Settings…, a
+ * Events the app sends this window: native menu items (when this window is focused), the app menu's Settings… and the
+ * Help menu's Keyboard Shortcuts, a
  * shell's working directory report and what runs in a pane (for this window's shells), settings another window
  * saved, the ask to focus this window's Heynote pane, the Move to Window ▸ choice (the target window's label), a
  * pane arriving from another window, settings this window's settings window previews and that window having closed,
@@ -211,11 +220,24 @@ export interface SettingsWindows {
  */
 export interface AppEvents {
   clipboard: "copy" | "paste" | "selectAll" | "find" | "findNext" | "findPrevious";
-  pane: "new" | "close" | "moveToNewWindow" | "zen" | "minimize" | "restoreMinimized" | TabMenuId | FocusMenuId;
+  pane:
+    | "new"
+    | "close"
+    | "moveToNewWindow"
+    | "zen"
+    | "minimize"
+    | "restoreMinimized"
+    | "attentionNext"
+    | "heynote"
+    | TabMenuId
+    | FocusMenuId
+    | LayoutMenuId
+    | ZoomMenuId;
   "new-window": undefined;
   "move-to-window": string;
   "pane-arrive": { token: string };
   "open-settings": undefined;
+  "open-shortcuts": undefined;
   "pane-cwd": PaneCwd;
   "pane-command": PaneCommand;
   "settings-changed": unknown;
