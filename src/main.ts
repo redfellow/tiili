@@ -11,6 +11,7 @@ import { documentTokens, followSystemTheme, highlightColour, terminalTheme } fro
 import type { ITheme } from "@xterm/xterm";
 import { playSplash, type Splash, type SplashOptions, splashDue, splashStamp } from "./splash";
 import { createTopBar } from "./topBar";
+import { errorText, showError } from "./toast";
 import { showUpdateDialog } from "./updateDialog";
 import { autoCheck, findUpdate, takeWhatsNew } from "./updates";
 import { APP_VERSION, DEV_BUILD } from "./version";
@@ -76,7 +77,8 @@ async function startSettings(owner: string): Promise<void> {
     installedShells: () => backend.installedShells(),
     checkShell: (path) => backend.checkShell(path),
     confirmUnsaved: () => backend.confirmUnsaved(),
-    onClose: () => void backend.closeWindow().catch((error: unknown) => console.error(error)),
+    onClose: () =>
+      void backend.closeWindow().catch((error: unknown) => showError("Couldn't close the settings window.", error)),
     copy: (text) => backend.writeClipboard(text),
     checkForUpdates: async () => {
       const update = await findUpdate();
@@ -170,7 +172,7 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
   let dialog: SettingsDialog | undefined;
   const openSettings = () => {
     if (!settingsWindows) return dialog?.open();
-    settingsWindows.open().catch((error: unknown) => console.error(error));
+    settingsWindows.open().catch((error: unknown) => showError("Couldn't open Settings.", error));
   };
   // The Zen width an edge drag sets: saved on top of the settings last saved, not a settings window's unsaved
   // preview, sent to the other windows by the app and taken on here, with any preview still shown.
@@ -189,11 +191,12 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
   };
   const panes = await Panes.create(backend, root, platform, () => settings, openSettings, saveZenWidth,
     saveConfirmClose);
-  const report = (error: unknown) => console.error(error);
+  // Settings that could not be applied here, whoever changed them, say so rather than leave the window half changed.
+  const applyFailed = (error: unknown) => showError("Couldn't apply the new settings in this window.", error);
   // The shells paste in the selection's colour of the theme shown here, not in reverse video's block of text colour.
   const highlightShells = (theme: ITheme) => {
     const colour = highlightColour(theme);
-    if (colour) backend.setHighlight(colour).catch(report);
+    if (colour) backend.setHighlight(colour).catch((error: unknown) => console.error(error));
   };
   followSystemTheme(highlightShells, () => settings.theme === "system");
   // The settings last saved or loaded, which a closed settings window's previews give way to.
@@ -205,7 +208,7 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
     const promptChanged = next.prompt !== settings.prompt;
     settings = next;
     // Open panes follow the prompt live: while picking, on Save, on Cancel and when another window saves.
-    if (promptChanged) backend.setPrompt(next.prompt).catch((error: unknown) => console.error(error));
+    if (promptChanged) backend.setPrompt(next.prompt).catch(applyFailed);
     if (themeChanged) {
       applyTheme(next.theme);
       highlightShells(terminalTheme(documentTokens()));
@@ -238,16 +241,16 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
   // dialogue then previews its unsaved edits on top of them again, so they go second.
   await backend.onAppEvent(SETTINGS_CHANGED_EVENT, (value) => {
     const next = normalize(value);
-    apply(next).catch(report);
+    apply(next).catch(applyFailed);
     adoptSettings(next);
   });
   // This window's settings window previews each change here; once it closes, what is saved applies again, so a
   // window closed without saving leaves no preview behind.
   await backend.onAppEvent(SETTINGS_PREVIEW_EVENT, (value) => {
-    apply(normalize(value)).catch(report);
+    apply(normalize(value)).catch(applyFailed);
   });
   await backend.onAppEvent(SETTINGS_CLOSED_EVENT, () => {
-    apply(saved).catch(report);
+    apply(saved).catch(applyFailed);
     panes.focusCurrent();
   });
 
@@ -276,10 +279,10 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
         onReorder: (from, to) => panes.reorderTab(from, to),
         onRename: (index, name) => panes.renameTab(index, name),
         onMenu: (index, event) => {
-          panes.tabMenu(index, event).catch(report);
+          panes.tabMenu(index, event).catch((error: unknown) => showError("Couldn't open the tab's menu.", error));
         },
         onClose: (index) => {
-          panes.closeTab(index).catch(report);
+          panes.closeTab(index).catch((error: unknown) => showError("Couldn't close the tab.", error));
         },
       },
       badges: {
@@ -343,7 +346,7 @@ if (settingsOwner) {
   });
 } else if (root) {
   start(root, document.getElementById("top-bar")).catch((error: unknown) => {
-    root.textContent = `tiili could not start the terminal: ${String(error)}`;
+    root.textContent = `tiili couldn't open a pane: ${errorText(error)}`;
     clearSplash();
     reveal();
   });

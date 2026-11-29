@@ -6,6 +6,7 @@
  * Explored in docs/brand/explorations/splash-preview.html.
  */
 
+import { showError } from "./toast";
 import { VERSION_LABEL } from "./version";
 
 /**
@@ -208,7 +209,7 @@ export interface SplashOptions {
   target: () => Element | null;
   /** The terminal font size, so the landed `>_` matches the prompt. */
   fontSize: number;
-  /** The "tiili no-splash" hint was chosen: turn the splash off in the settings. */
+  /** "Don't show this again" was chosen: turn the splash off in the settings. */
   onDisable: () => Promise<void>;
   /** Show the finished lockup and fade, without motion. */
   reducedMotion?: boolean;
@@ -230,8 +231,8 @@ export function playSplash(options: SplashOptions): Splash {
   const hint = document.createElement("button");
   hint.type = "button";
   hint.className = "splash-hint";
-  hint.textContent = "tiili no-splash";
-  hint.title = "Don't show this splash again (Settings → Behaviour)";
+  hint.textContent = "Don't show this again";
+  hint.title = "Turns the startup splash off. Settings → General → Startup turns it back on.";
   const version = document.createElement("span");
   version.className = "splash-version";
   version.textContent = VERSION_LABEL;
@@ -594,10 +595,11 @@ export function playSplash(options: SplashOptions): Splash {
     skip();
   });
   hint.addEventListener("click", () => {
-    hint.textContent = "splash off · turn it back on in Settings";
+    hint.textContent = "Splash off. Settings → General turns it back on.";
     hint.disabled = true;
-    options.onDisable().catch(() => {
-      hint.textContent = "couldn't save: turn it off in Settings";
+    options.onDisable().catch((error: unknown) => {
+      hint.textContent = "Couldn't save. Turn it off in Settings → General.";
+      showError("Couldn't turn the splash off. Turn it off in Settings → General → Startup.", error);
     });
     setTimeout(skip, 700);
   });

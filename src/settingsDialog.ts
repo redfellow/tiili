@@ -16,6 +16,7 @@ import { PROMPT_STYLES, type PromptSegment } from "./promptStyles";
 import { REMOTE_SNIPPETS, type RemoteShell } from "./remoteSnippets";
 import { createSettingsSession, dirty, same, turnsOffRestore, whileTyping } from "./settingsSession";
 import { THEMES, type Theme } from "./themes";
+import { clipboardFailureMessage, showError } from "./toast";
 import { fallbackCell, pictureWindowSize, type PictureWindow, tilingPicture } from "./tilingPicture";
 import { APP_PR, APP_VERSION, settingsVersionLabel, VERSION_LABEL } from "./version";
 
@@ -665,7 +666,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const tilingItems = TILING_MODES.map((id) => ({ id, name: TILING_LABELS[id] }));
   // The Grid picture follows the shape of the window the settings belong to, as it is when they open.
   const gridPicture = pictureWindow(options.initial.font);
-  const tiling = cardGrid("Tiling", "settings-tiling-cards", tilingItems, changed, locked, (card, item) => {
+  const tiling = cardGrid("Layout", "settings-tiling-cards", tilingItems, changed, locked, (card, item) => {
     card.append(tilingIcon(item.id as TilingMode, gridPicture), element("span", { className: "settings-card-name" }, item.name));
     if (item.id === DEFAULT_SETTINGS.tiling.layout) card.append(defaultTag());
   });
@@ -859,6 +860,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       });
   });
 
+  const copyFailed = (error: unknown) => showError(clipboardFailureMessage("copy", error), error);
   // Nothing here is saved: the snippet is only shown and copied.
   const snippet = element("pre", { className: "settings-snippet", tabIndex: 0 });
   const shell = segmented<RemoteShell>("Shell",
@@ -868,14 +870,14 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   };
   const copy = element("button", { type: "button", className: "settings-copy" }, "Copy");
   copy.setAttribute("aria-label", "Copy the snippet");
-  copy.addEventListener("click", () => void options.copy(snippet.textContent ?? "").catch(() => {}));
+  copy.addEventListener("click", () => void options.copy(snippet.textContent ?? "").catch(copyFailed));
 
   const copyAgents = element("button", { type: "button", className: "settings-copy" }, "Copy");
   copyAgents.setAttribute("aria-label", "Copy the Claude Code setting");
-  copyAgents.addEventListener("click", () => void options.copy(CLAUDE_CODE_SETTING).catch(() => {}));
+  copyAgents.addEventListener("click", () => void options.copy(CLAUDE_CODE_SETTING).catch(copyFailed));
 
   const paneFields = [
-    section("Tiling", "How panes are arranged as you open and close them.", tiling.grid),
+    section("Layout", "How panes are arranged as you open and close them.", tiling.grid),
     section("Panes", undefined,
       row("Responsive text", check(responsiveOn, "Shrink text in small panes"),
         element("span", { className: "settings-row-sub" }, "Strength"), responsiveStrength.control,
@@ -883,7 +885,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
           `Font size, line height and (slightly) letter spacing shrink as a pane gets smaller than the window, down ` +
           `to ${MIN_RESPONSIVE_SIZE} px and a line height of ${MIN_RESPONSIVE_LINE_HEIGHT}. Higher strength shrinks ` +
           "faster.")),
-      row("Hover", check(hoverHighlight, "Highlight the terminal under the mouse")),
+      row("Hover", check(hoverHighlight, "Highlight the pane under the mouse")),
       row("Confirm closing", confirmClose.el,
         infoButton("Confirm closing",
           "Before closing a pane, tab or window, or quitting tiili, ask first: when a program other than the shell " +

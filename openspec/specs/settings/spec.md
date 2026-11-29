@@ -6,7 +6,7 @@ Let the user choose how tiili looks (theme and terminal font) in one settings di
 ## Requirements
 
 ### Requirement: Settings dialogue
-The app SHALL open a settings dialogue with ⌘, on macOS (also from the app menu's Settings… item) and Ctrl+, on Windows and Linux, from a Settings… item in the terminal's context menu, and from the gear at the right of the window's top bar. Each change in the dialogue SHALL apply to tiili immediately as a preview, and nothing SHALL be saved while the dialogue is open.
+The app SHALL open a settings dialogue with ⌘, on macOS (also from the app menu's Settings… item) and Ctrl+, on Windows and Linux, from a Settings… item in a pane's right-click menu, and from the gear at the right of the window's top bar. Each change in the dialogue SHALL apply to tiili immediately as a preview, and nothing SHALL be saved while the dialogue is open.
 
 #### Scenario: Open by shortcut
 - **WHEN** the user presses the platform's settings shortcut
@@ -129,7 +129,7 @@ The dialogue SHALL have a Cursor row with a segmented control of Block, Underlin
 - **THEN** the cursor is a Block and the other settings load
 
 ### Requirement: Inactive pane settings
-The Style tab's Terminal section SHALL have an "Inactive panes" row with an Opacity slider from 0.3 to 1 (default 0.82) and a Desaturate checkbox (default off). The Panes tab's Panes section SHALL have a "Highlight the terminal under the mouse" checkbox (default on). Changes SHALL apply live to every pane and SHALL be saved with the other settings. A missing or invalid saved value SHALL fall back to its default, and an out-of-range opacity SHALL be clamped into range.
+The Style tab's Terminal section SHALL have an "Inactive panes" row with an Opacity slider from 0.3 to 1 (default 0.82) and a Desaturate checkbox (default off). The Panes tab's Panes section SHALL have a "Highlight the pane under the mouse" checkbox (default on). Changes SHALL apply live to every pane and SHALL be saved with the other settings. A missing or invalid saved value SHALL fall back to its default, and an out-of-range opacity SHALL be clamped into range.
 
 #### Scenario: Change inactive looks
 - **WHEN** the user sets Opacity to 0.5, ticks Desaturate and presses Save
@@ -159,11 +159,11 @@ The settings dialogue SHALL show seven tabs, Style, Typography, Panes, Keyboard,
 - **THEN** the Style tab is selected
 
 ### Requirement: Settings tab contents
-Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Tiling and Panes (Responsive text, Hover, Confirm closing, Scrollback lines, Zen width). Keyboard SHALL hold Clipboard, and Pane focus on Windows and Linux. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
+Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Layout and Panes (Responsive text, Hover, Confirm closing, Scrollback lines, Zen width). Keyboard SHALL hold Clipboard, and Pane focus on Windows and Linux. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
 
 #### Scenario: Panes tab sections
 - **WHEN** the user opens the Panes tab
-- **THEN** it shows the Tiling and Panes sections
+- **THEN** it shows the Layout and Panes sections
 
 #### Scenario: Keyboard tab on Windows and Linux
 - **WHEN** the user opens the Keyboard tab on Windows or Linux
@@ -197,7 +197,7 @@ On Windows and Linux an "Alt+1–9 and Alt+arrows focus panes" setting, saved as
 - **THEN** the second pane gets focus and the shell receives nothing
 
 ### Requirement: Tiling setting
-The Panes tab SHALL have Tiling cards, each with an icon above its label: Grid (default), Wide grid, Tall grid, Side by side and Stacked, with the hint "How panes are arranged as you open and close them." behind an info button. Choosing a mode SHALL re-lay out the open panes live, and the mode SHALL be saved with the settings. A missing or invalid saved mode SHALL fall back to Grid.
+The Panes tab SHALL have Layout cards, each with an icon above its label: Grid (default), Wide grid, Tall grid, Side by side and Stacked, with the hint "How panes are arranged as you open and close them." behind an info button. Choosing a mode SHALL re-lay out the open panes live, and the mode SHALL be saved with the settings. A missing or invalid saved mode SHALL fall back to Grid.
 
 #### Scenario: Invalid saved tiling
 - **WHEN** the settings file has a tiling layout of `"spiral"`

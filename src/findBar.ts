@@ -83,7 +83,7 @@ export function createFindBar(
   field.placeholder = "Find";
   field.spellcheck = false;
   field.autocomplete = "off";
-  field.setAttribute("aria-label", "Find in terminal");
+  field.setAttribute("aria-label", "Find in pane");
   const count = document.createElement("span");
   count.className = "find-bar-count";
   count.setAttribute("aria-live", "polite");
