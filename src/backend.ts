@@ -213,6 +213,12 @@ export interface InstalledShells {
 }
 
 /**
+ * Why a shell path typed in Settings cannot start a pane: not a full path (macOS and Linux), nothing there (on
+ * Windows, not even with `.exe` or on `PATH`), a folder, or a file this user may not run.
+ */
+export type ShellProblem = "notAbsolute" | "missing" | "folder" | "notExecutable";
+
+/**
  * Everything the frontend asks of the outside world: shells, the clipboard, menus, settings and the window.
  * The Tauri app and the browser dev server each provide one.
  */
@@ -241,6 +247,8 @@ export interface Backend {
    * the paths of the shells installed on this machine; the dev server offers its default only.
    */
   installedShells(): Promise<InstalledShells>;
+  /** Why `path` could not start a pane, or null when it can; the dev server, which starts its default, finds none. */
+  checkShell(path: string): Promise<ShellProblem | null>;
   /**
    * Makes `prompt` the current choice for new shells and the open local zsh, bash and PowerShell shells, where their
    * own config leaves the default prompt; does nothing where shells only take the prompt they start with.

@@ -1403,6 +1403,32 @@ body.settings-window {
   display: none;
 }
 
+/* The footer's status: what went wrong, beside Cancel and Save; the version gives way to it. */
+.settings-footer .settings-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ansi-1);
+}
+
+.settings-footer:has(.settings-status:not(:empty)) .settings-version {
+  display: none;
+}
+
+/* A field's problem, under its controls in line with them. */
+.settings-field-error {
+  margin: 0;
+  padding-left: calc(112px + var(--space-3));
+  color: var(--ansi-1);
+}
+
+.settings-field-error[hidden] {
+  display: none;
+}
+
+.settings-row-note {
+  color: var(--muted);
+}
+
 /* Segmented control: the choices side by side in one sunken frame, the checked one raised. */
 .settings-segmented {
   display: inline-flex;
@@ -1827,8 +1853,8 @@ body.settings-window {
 }
 
 .settings-snippet {
-  /* A fixed height that scrolls inside, so the Behaviour tab fits a 720×640 settings window. */
-  height: 96px;
+  /* A fixed height that scrolls inside, so the Integrations tab fits a 720×640 settings window. */
+  height: 48px;
   margin: var(--space-1) 0 0;
   padding: var(--space-2) var(--space-3);
   overflow: auto;

@@ -316,6 +316,12 @@ fn shells_installed() -> shells::InstalledShells {
     shells::installed_shells()
 }
 
+/// Why the shell path typed in Settings could not start a pane (see [`shells::check`]); `None` when it can.
+#[tauri::command]
+fn shells_check(path: String) -> Option<shells::ShellProblem> {
+    shells::check(&path).err()
+}
+
 /// Session `id`'s pane is leaving its window: its output is kept from now until `pty_attach`. The old terminal never
 /// acknowledges again, so the flow gate counts from zero: what is kept from now is acknowledged by the new window.
 #[tauri::command]
@@ -761,6 +767,7 @@ pub fn run() {
             pty_set_prompt,
             pty_set_highlight,
             shells_installed,
+            shells_check,
             settings::settings_load,
             settings::settings_save,
             settings::settings_open,

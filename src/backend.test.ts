@@ -81,6 +81,13 @@ describe("Tauri backend", () => {
     await expect(tauriBackend().installedShells()).resolves.toEqual(installed);
     expect(invoke.mock.calls).toEqual([["shells_installed"]]);
   });
+
+  it("A wrong shell path is flagged: the check goes to shells_check with the typed path", async () => {
+    invoke.mockClear();
+    invoke.mockResolvedValueOnce("missing");
+    await expect(tauriBackend().checkShell("/opt/nu")).resolves.toBe("missing");
+    expect(invoke.mock.calls).toEqual([["shells_check", { path: "/opt/nu" }]]);
+  });
 });
 
 describe("Tauri backend pane control", () => {
