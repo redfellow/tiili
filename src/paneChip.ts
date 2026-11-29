@@ -125,3 +125,27 @@ export function showPaneAttention(
   }
   chipTooltip(chip);
 }
+
+/** The number a pane's chip shows while the focus-by-number key is held: 1–9 for grid index 0–8, none after. */
+export function paneIndexLabel(index: number): string | undefined {
+  return index >= 0 && index < 9 ? String(index + 1) : undefined;
+}
+
+/**
+ * Shows `label`, the pane's number for ⌘1–⌘9 (Alt+1–Alt+9), first in its chip, or takes it away when undefined. The
+ * chip shows while it holds a number, even before the pane's folder is known.
+ */
+export function showPaneIndex(chip: HTMLElement, label: string | undefined): void {
+  let index = chip.querySelector<HTMLElement>(".pane-chip-index");
+  if (label === undefined) {
+    index?.remove();
+    return;
+  }
+  if (!index) {
+    index = document.createElement("span");
+    index.className = "pane-chip-index";
+    index.setAttribute("aria-hidden", "true");
+    chip.prepend(index);
+  }
+  index.textContent = label;
+}

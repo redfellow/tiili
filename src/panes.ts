@@ -2,6 +2,7 @@ import { AttentionGate, type AttentionMark, type AttentionSignal, requestedSigna
 import type {
   Backend,
   BusyEverywhere,
+  FocusMenuId,
   MenuItem,
   MovePayload,
   PaneLaunch,
@@ -19,6 +20,8 @@ import {
   attentionShortcut,
   FIND_MENU_ITEMS,
   findAction,
+  focusAction,
+  indexHintKey,
   layoutAction,
   lineEditInput,
   minimizeAction,
@@ -29,13 +32,14 @@ import {
   wheelZoom,
   zoomAction,
   type FindAction,
+  type FocusAction,
   type LayoutAction,
   type PaneAction,
   type Platform,
   type TabAction,
   type ZoomAction,
 } from "./keymap";
-import { move, reset, setMode, type PaneId } from "./layout/model";
+import { focusNeighbour, move, reset, setMode, type PaneId } from "./layout/model";
 import { EXIT_HOLD_MS, prefersReducedMotion } from "./layout/motion";
 import { openHeynote } from "./heynotePane";
 import { badgeLabel, badgeState, bringBack, restoreIndex, type MinimizedState } from "./minimized";
@@ -45,9 +49,11 @@ import {
   createPaneChip,
   PANE_COMMAND_EVENT,
   PANE_CWD_EVENT,
+  paneIndexLabel,
   placeLabel,
   showPaneAttention,
   showPaneChip,
+  showPaneIndex,
   type PaneCommand,
   type PaneCwd,
 } from "./paneChip";
@@ -80,6 +86,17 @@ import { windowTitle } from "./windowTitle";
 
 /** Changes settle this long before the window tells the app its state for the next launch. */
 const SAVE_SETTLE_MS = 500;
+/** How long the focus-by-number key (⌘, or Alt on Windows and Linux) is held alone before the panes show their numbers. */
+const INDEX_HINT_MS = 300;
+/** The focus action each of the macOS Shell menu's focus items carries out. */
+const FOCUS_MENU_ACTIONS: Readonly<Record<FocusMenuId, FocusAction>> = {
+  focusLeft: { towards: "left" },
+  focusRight: { towards: "right" },
+  focusUp: { towards: "up" },
+  focusDown: { towards: "down" },
+  focusNext: "next",
+  focusPrevious: "previous",
+};
 /** The tab action each of the macOS Shell menu's tab items carries out. */
 const TAB_MENU_ACTIONS: Partial<Record<TabMenuId, TabAction>> = {
   tabNew: "new",
@@ -168,6 +185,10 @@ export class Panes {
   private readonly commands = new Map<number, string>();
   /** The window name last told to the app, so an unchanged one is not sent again. */
   private reportedName = "";
+  /** Waits for the focus-by-number key to be held long enough to show the pane numbers. */
+  private hintTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the shown tab's panes show their numbers in their chips. */
+  private hintsShown = false;
   /** Touchpad pixels of a Ctrl+wheel zoom not yet enough for a step (see `wheelZoom`). */
   private wheelCarried = 0;
   /** The window title last set, so an unchanged one is not set again. */
@@ -200,6 +221,7 @@ export class Panes {
   ) {
     this.tabHooks = {
       rendered: () => {
+        if (this.hintsShown) this.paintIndexHints();
         this.reportOrder();
         this.updateStrip();
         this.scheduleSave();
@@ -328,12 +350,21 @@ export class Panes {
         panes.flush().catch((error: unknown) => console.error(error));
       });
     }
+    // Holding ⌘ (Alt on Windows and Linux) alone shows each pane's number; letting go, or leaving the window, hides them.
+    window.addEventListener("keydown", (event) => panes.onHintKey(event), true);
+    window.addEventListener("keyup", (event) => panes.onHintKey(event), true);
+    window.addEventListener("blur", () => panes.hideIndexHints());
     if (panes.viaMenu()) {
-      // ⌘T, ⌘W, ⌃⌘N and ⇧⌘↩ are Shell menu items on macOS, so the webview may never see those keys.
+      // ⌘T, ⌘W, ⌃⌘N, ⇧⌘↩ and the focus and minimize keys are Shell menu items on macOS, so the webview may never see
+      // those keys.
       await backend.onAppEvent("pane", (payload) => {
         const tab = TAB_MENU_ACTIONS[payload as TabMenuId];
+        const focus = FOCUS_MENU_ACTIONS[payload as FocusMenuId];
         if (payload === "zen") panes.toggleZen();
+        else if (payload === "minimize") panes.minimizeCurrent();
+        else if (payload === "restoreMinimized") panes.restoreLast();
         else if (tab) panes.actTab(tab);
+        else if (focus) panes.actFocus(focus);
         else panes.act({ type: payload as "new" | "close" | "moveToNewWindow" });
       });
       // The Shell menu's New Window (⌘N), sent to the focused window only.
@@ -405,6 +436,77 @@ export class Panes {
     // In Zen the grid shows again first.
     tab.setZen(undefined);
     tab.relayout(action === "reset" ? reset(tab.layout) : move(tab.layout, pane.id, action.move));
+  }
+
+  /**
+   * Focuses the pane on side `towards` of the focused one, by where the panes sit on screen, or the next or previous
+   * pane in grid order, wrapping. At the edge of the grid nothing changes. In Zen the pane that takes the focus is
+   * shown alone.
+   */
+  actFocus(action: FocusAction): void {
+    const tab = this.tab;
+    const pane = this.current();
+    if (!pane) return;
+    const id =
+      typeof action === "string"
+        ? tab.panes[stepIndex(tab.focused, tab.panes.length, action === "next" ? 1 : -1)]?.id
+        : focusNeighbour(tab.layout, pane.id, action.towards);
+    if (id === undefined || id === pane.id) return;
+    this.focus(tab.panes.findIndex((p) => p.id === id));
+  }
+
+  /** Minimizes the shown tab's focused pane, unless it is the tab's only visible pane. */
+  minimizeCurrent(): void {
+    const pane = this.current();
+    if (pane) this.minimize(pane);
+  }
+
+  /** Restores the pane minimized last, in its own tab, which is shown, with the focus; nothing when none is minimized. */
+  restoreLast(): void {
+    const entry = this.minimized[this.minimized.length - 1];
+    if (entry) this.restorePane(entry);
+  }
+
+  /**
+   * A key went down or up anywhere in the window: holding the focus-by-number key alone for INDEX_HINT_MS shows the
+   * shown tab's pane numbers in their chips, and letting it go hides them. Another key cancels a hold still waiting;
+   * once shown, the numbers stay while the key is held, following the panes as they move or close.
+   */
+  private onHintKey(event: KeyboardEvent): void {
+    const step = indexHintKey(event, this.platform, this.settings().behaviour.altFocusesPanes);
+    if (step === "hold") {
+      if (this.hintTimer !== undefined || this.hintsShown) return;
+      this.hintTimer = setTimeout(() => {
+        this.hintTimer = undefined;
+        this.hintsShown = true;
+        this.paintIndexHints();
+      }, INDEX_HINT_MS);
+    } else if (step === "release") {
+      this.hideIndexHints();
+    } else if (step === "other") {
+      clearTimeout(this.hintTimer);
+      this.hintTimer = undefined;
+      // ⌘1 or ⌘W may have changed the focus or the panes; the numbers follow once the key has acted.
+      if (this.hintsShown) requestAnimationFrame(() => this.hintsShown && this.paintIndexHints());
+    }
+  }
+
+  /** Takes the pane numbers away, and any hold still waiting to show them. */
+  private hideIndexHints(): void {
+    clearTimeout(this.hintTimer);
+    this.hintTimer = undefined;
+    if (!this.hintsShown) return;
+    this.hintsShown = false;
+    this.paintIndexHints();
+  }
+
+  /** Shows each of the shown tab's panes' numbers in its chip while `hintsShown`, and none on any other pane. */
+  private paintIndexHints(): void {
+    const shown = this.hintsShown ? this.tab.panes : [];
+    for (const pane of this.everyPane()) {
+      const index = shown.indexOf(pane);
+      showPaneIndex(pane.chip, index < 0 ? undefined : paneIndexLabel(index));
+    }
   }
 
   /** Carries out a pane shortcut. Focusing a pane number that is not open in the shown tab does nothing. */
@@ -1844,16 +1946,26 @@ export class Panes {
   }
 
   /**
-   * Carries out a layout, tab, next-pane, settings, minimize, Zen, pane, zoom or find shortcut on keydown. Returns true when
+   * Carries out a layout, focus, tab, next-pane, settings, minimize, Zen, pane, zoom or find shortcut on keydown. Returns true when
    * `event` is one of those keys, which then must not reach the pane's shell, its find bar's field or Heynote. Zoom and find
    * keys act only in terminal panes; in a Heynote pane they reach Heynote, whose own search the find keys open.
    */
   private shortcut(event: KeyboardEvent): boolean {
+    const altFocuses = this.settings().behaviour.altFocusesPanes;
     const layout = layoutAction(event, this.platform);
     if (layout) {
       if (event.type === "keydown") {
         event.preventDefault();
         this.actLayout(layout);
+      }
+      return true;
+    }
+    const focus = focusAction(event, this.platform, altFocuses);
+    if (focus) {
+      // In the macOS app ⌥⌘+arrow, ⌘] and ⌘[ come from the Shell menu; here those keys are only kept from the shell.
+      if (!this.viaMenu() && event.type === "keydown") {
+        event.preventDefault();
+        this.actFocus(focus);
       }
       return true;
     }
@@ -1883,12 +1995,14 @@ export class Panes {
       }
       return true;
     }
-    if (minimizeAction(event, this.platform)) {
-      // Nothing happens for the tab's only visible pane; the key never reaches the shell.
-      if (event.type === "keydown") {
+    const minimize = minimizeAction(event, this.platform);
+    if (minimize) {
+      // Nothing is minimized for the tab's only visible pane, nor restored with none minimized; the key never reaches
+      // the shell. In the macOS app ⇧⌘M and ⌥⇧⌘M come from the Shell menu; here they are only kept from the shell.
+      if (!this.viaMenu() && event.type === "keydown") {
         event.preventDefault();
-        const pane = this.current();
-        if (pane) this.minimize(pane);
+        if (minimize === "minimize") this.minimizeCurrent();
+        else this.restoreLast();
       }
       return true;
     }
@@ -1900,7 +2014,7 @@ export class Panes {
       }
       return true;
     }
-    const action = paneAction(event, this.platform);
+    const action = paneAction(event, this.platform, altFocuses);
     if (action) {
       // In the macOS app ⌘T and ⌘W come from the Shell menu; here those keys are only kept from the shell.
       // Cancelling them would stop the menu: WKWebView hands a key to the menu bar only when the page leaves it.

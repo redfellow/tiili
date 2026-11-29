@@ -783,7 +783,7 @@ body {
 
 /* Keeps the title row's height before the folder is known. */
 .pane-chip:empty,
-.pane-chip:has(> .pane-chip-text:empty):not(:has(> .pane-chip-brick)) {
+.pane-chip:has(> .pane-chip-text:empty):not(:has(> .pane-chip-brick, > .pane-chip-index)) {
   visibility: hidden;
 }
 
@@ -801,6 +801,17 @@ body {
 
 .pane[data-tint] .pane-chip-brick {
   background: var(--pane-tint-on);
+}
+
+/* The pane's number for ⌘1–⌘9 (Alt+1–Alt+9), first in the chip while that key is held. */
+.pane-chip-index {
+  margin-right: var(--space-1);
+  color: var(--accent);
+  font: 700 var(--text-label)/18px var(--font-mono);
+}
+
+.pane[data-tint] .pane-chip-index {
+  color: var(--pane-tint-on);
 }
 
 .pane-chip[data-pulse] {

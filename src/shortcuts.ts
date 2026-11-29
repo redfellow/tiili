@@ -33,6 +33,10 @@ export type ShortcutAction =
   | "pane:moveToNewWindow"
   | "pane:heynote"
   | "minimize:pane"
+  | "minimize:restore"
+  | "focus:direction"
+  | "focus:next"
+  | "focus:previous"
   | "layout:move"
   | "layout:reset"
   | "attention:next"
@@ -97,6 +101,27 @@ export const SHORTCUTS: readonly Shortcut[] = [
     other: on("{Alt+1}–{Alt+9}", ...digits("alt")),
   },
   {
+    action: "focus:direction",
+    group: "Panes",
+    label: "Focus the pane on that side",
+    mac: on("{⌥⌘} + arrow", ...arrows("alt+meta")),
+    other: on("{Alt} + arrow", ...arrows("alt")),
+  },
+  {
+    action: "focus:next",
+    group: "Panes",
+    label: "Focus the next pane",
+    mac: on("{⌘]}", "meta+BracketRight"),
+    other: on("{Ctrl+Shift+]}", "ctrl+shift+BracketRight"),
+  },
+  {
+    action: "focus:previous",
+    group: "Panes",
+    label: "Focus the previous pane",
+    mac: on("{⌘[}", "meta+BracketLeft"),
+    other: on("{Ctrl+Shift+[}", "ctrl+shift+BracketLeft"),
+  },
+  {
     action: "attention:next",
     group: "Panes",
     label: "Focus the terminal that needs you",
@@ -124,6 +149,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
     mac: on("{⇧⌘M}", "shift+meta+KeyM"),
     other: on("{Ctrl+Shift+M}", "ctrl+shift+KeyM"),
   },
+  {
+    action: "minimize:restore",
+    group: "Panes",
+    label: "Restore the pane minimized last",
+    mac: on("{⌥⇧⌘M}", "alt+shift+meta+KeyM"),
+    other: on("{Ctrl+Alt+Shift+M}", "ctrl+shift+alt+KeyM"),
+  },
   { action: "pane:newWindow", group: "Panes", label: "New window", mac: on("{⌘N}", "meta+KeyN"), other: on("{Ctrl+Shift+N}", "ctrl+shift+KeyN") },
   {
     action: "pane:moveToNewWindow",
@@ -140,14 +172,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: "Tabs",
     label: "Next tab",
     mac: on("{⇧⌘]} or {⌃Tab}", "shift+meta+BracketRight", "ctrl+Tab"),
-    other: on("{Ctrl+PageDown}", "ctrl+PageDown"),
+    other: on("{Ctrl+Tab} or {Ctrl+PageDown}", "ctrl+Tab", "ctrl+PageDown"),
   },
   {
     action: "tab:previous",
     group: "Tabs",
     label: "Previous tab",
     mac: on("{⇧⌘[} or {⌃⇧Tab}", "shift+meta+BracketLeft", "ctrl+shift+Tab"),
-    other: on("{Ctrl+PageUp}", "ctrl+PageUp"),
+    other: on("{Ctrl+Shift+Tab} or {Ctrl+PageUp}", "ctrl+shift+Tab", "ctrl+PageUp"),
   },
   {
     action: "tab:moveNext",
@@ -170,7 +202,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
 
   { action: "clipboard:copy", group: "View and edit", label: "Copy", mac: on("{⌘C}", "meta+KeyC"), other: on("{Ctrl+Shift+C}", "ctrl+shift+KeyC") },
   { action: "clipboard:paste", group: "View and edit", label: "Paste", mac: on("{⌘V}", "meta+KeyV"), other: on("{Ctrl+Shift+V}", "ctrl+shift+KeyV") },
-  { action: "clipboard:selectAll", group: "View and edit", label: "Select all", mac: on("{⌘A}", "meta+KeyA"), other: null },
+  { action: "clipboard:selectAll", group: "View and edit", label: "Select all", mac: on("{⌘A}", "meta+KeyA"), other: on("{Ctrl+Shift+A}", "ctrl+shift+KeyA") },
   {
     action: "zoom:in",
     group: "View and edit",

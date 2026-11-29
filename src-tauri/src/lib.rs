@@ -494,8 +494,8 @@ fn pty_cwd(sessions: State<'_, SessionRegistry>, id: SessionId) -> Result<Option
 #[cfg(target_os = "macos")]
 const QUIT_ID: &str = "quit";
 
-/// macOS menu bar: the app menu with Settings…, a Shell menu for panes and an Edit menu, whose items the
-/// frontend carries out. The Shell menu's Move to Window ▸ submenu is kept in [`MoveMenu`].
+/// macOS menu bar: the app menu with Settings…, a Shell menu for panes (open, close, focus, minimize, tabs) and an Edit
+/// menu, whose items the frontend carries out. The Shell menu's Move to Window ▸ submenu is kept in [`MoveMenu`].
 #[cfg(target_os = "macos")]
 fn macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
@@ -547,6 +547,48 @@ fn macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .item(
             &MenuItemBuilder::with_id("close", "Close Terminal")
                 .accelerator("Cmd+W")
+                .build(app)?,
+        )
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("focusLeft", "Focus Pane on the Left")
+                .accelerator("Alt+Cmd+ArrowLeft")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusRight", "Focus Pane on the Right")
+                .accelerator("Alt+Cmd+ArrowRight")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusUp", "Focus Pane Above")
+                .accelerator("Alt+Cmd+ArrowUp")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusDown", "Focus Pane Below")
+                .accelerator("Alt+Cmd+ArrowDown")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusNext", "Focus Next Pane")
+                .accelerator("Cmd+BracketRight")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusPrevious", "Focus Previous Pane")
+                .accelerator("Cmd+BracketLeft")
+                .build(app)?,
+        )
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("minimize", "Minimize Pane")
+                .accelerator("Shift+Cmd+M")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("restoreMinimized", "Restore Last Minimized Pane")
+                .accelerator("Alt+Shift+Cmd+M")
                 .build(app)?,
         )
         .separator()
@@ -751,6 +793,14 @@ pub fn run() {
                             | "tabPrevious"
                             | "tabMoveNext"
                             | "tabMovePrevious"
+                            | "focusLeft"
+                            | "focusRight"
+                            | "focusUp"
+                            | "focusDown"
+                            | "focusNext"
+                            | "focusPrevious"
+                            | "minimize"
+                            | "restoreMinimized"
                     ) {
                         let _ = app.emit_to(label, PANE_EVENT, id);
                     } else if id == "settings" {

@@ -24,6 +24,13 @@ export type ZoomAction = "in" | "out" | "reset";
 export type TabAction = "new" | "next" | "previous" | "moveNext" | "movePrevious";
 /** A find shortcut: open the focused pane's find bar, or go to the next or previous match. */
 export type FindAction = "find" | "next" | "previous";
+/**
+ * A focus shortcut: focus the pane next to the focused one `towards` a side of it, or the next or previous pane in grid
+ * order, wrapping.
+ */
+export type FocusAction = { towards: Direction } | "next" | "previous";
+/** A minimize shortcut: minimize the focused pane, or restore the pane minimized last. */
+export type MinimizeAction = "minimize" | "restore";
 
 /** The Edit menu items' payloads on the clipboard event, as find actions; the other payloads are clipboard actions. */
 export const FIND_MENU_ITEMS: Readonly<Record<string, FindAction>> = {
@@ -45,7 +52,7 @@ export interface KeyChord {
 
 /**
  * Which clipboard action a key press asks for, or null when the key belongs to the shell.
- * macOS: ⌘C, ⌘V, ⌘A. Windows and Linux: Ctrl+Shift+C and Ctrl+Shift+V; plain Ctrl+C stays an interrupt. With
+ * macOS: ⌘C, ⌘V, ⌘A. Windows and Linux: Ctrl+Shift+C, Ctrl+Shift+V and Ctrl+Shift+A; plain Ctrl+C stays an interrupt. With
  * `ctrlVPastes` (the Ctrl+V pastes setting), plain Ctrl+V pastes too on Windows and Linux instead of reaching the shell.
  * With `ctrlCCopies` (the Ctrl+C copies setting, and the pane has a selection), plain Ctrl+C copies instead.
  */
@@ -72,18 +79,26 @@ export function clipboardAction(
   }
   if (key === "c") return "copy";
   if (key === "v") return "paste";
+  if (key === "a") return "selectAll";
   return null;
+}
+
+/** The pane number (0-based) a digit key stands for, by its physical key, so layouts that type digits with Shift work. */
+function digitIndex(event: KeyChord): number | null {
+  const match = event.code === undefined ? /^([1-9])$/.exec(event.key) : /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+  return match ? Number(match[1]) - 1 : null;
 }
 
 /**
  * Which pane action a key press asks for, or null when the key belongs to the shell.
  * macOS: ⌘T new, ⌘W close, ⌘1–⌘9 focus, ⌘N new window, ⌃⌘N move to new window. Windows and Linux: Ctrl+Shift+T
  * new, Ctrl+Shift+W close, Alt+1–Alt+9 focus, Ctrl+Shift+N new window, Ctrl+Alt+Shift+N move to new window; plain
- * Ctrl+T, Ctrl+W, Ctrl+N and Ctrl+1 stay with the shell.
+ * Ctrl+T, Ctrl+W, Ctrl+N and Ctrl+1 stay with the shell. The digits are read by `code` (Digit1–Digit9 and the numpad's
+ * 1–9), so AZERTY's ⌘& is ⌘1. Without `altFocuses` (the Alt keys focus panes setting) Alt+1–Alt+9 reach the shell.
  */
-export function paneAction(event: KeyChord, platform: Platform): PaneAction | null {
+export function paneAction(event: KeyChord, platform: Platform, altFocuses = true): PaneAction | null {
   const key = event.key.toLowerCase();
-  const digit = /^[1-9]$/.test(key) ? Number(key) - 1 : null;
+  const digit = digitIndex(event);
   if (platform === "macos") {
     if (event.metaKey && event.ctrlKey && !event.shiftKey && !event.altKey && key === "n") {
       return { type: "moveToNewWindow" };
@@ -102,7 +117,7 @@ export function paneAction(event: KeyChord, platform: Platform): PaneAction | nu
     if (key === "n") return { type: "newWindow" };
     return null;
   }
-  if (event.altKey && !event.ctrlKey && !event.shiftKey && digit !== null) {
+  if (altFocuses && event.altKey && !event.ctrlKey && !event.shiftKey && digit !== null) {
     return { type: "focus", index: digit };
   }
   return null;
@@ -131,6 +146,49 @@ export function layoutAction(event: KeyChord, platform: Platform): LayoutAction 
   // With Shift held, the 0 key reads as ")" or "=" depending on the keyboard layout.
   if (event.key === "0" || event.code === "Digit0") return "reset";
   return null;
+}
+
+/**
+ * Which focus action a key press asks for, or null when the key belongs to the shell.
+ * macOS: ⌥⌘+arrow focuses the pane on that side, ⌘] and ⌘[ the next and previous pane. Windows and Linux: Alt+arrow
+ * and Ctrl+Shift+] / Ctrl+Shift+[. Alt+arrow, not Ctrl+Alt+arrow, which GNOME, Cinnamon and Xfce keep for switching
+ * workspaces; without `altFocuses` (the Alt keys focus panes setting) it reaches the shell. The brackets are read by
+ * `code`, since Shift turns them into braces.
+ */
+export function focusAction(event: KeyChord, platform: Platform, altFocuses = true): FocusAction | null {
+  const bracket = event.code === "BracketRight" ? "next" : event.code === "BracketLeft" ? "previous" : null;
+  const dir = ARROWS[event.key];
+  if (platform === "macos") {
+    if (!event.metaKey || event.ctrlKey || event.shiftKey) return null;
+    if (event.altKey) return dir ? { towards: dir } : null;
+    return bracket;
+  }
+  if (event.metaKey) return null;
+  if (event.altKey && !event.ctrlKey && !event.shiftKey) return altFocuses && dir ? { towards: dir } : null;
+  if (event.ctrlKey && event.shiftKey && !event.altKey) return bracket;
+  return null;
+}
+
+/**
+ * Whether a key event shows or hides the pane numbers in the panes' chips: `hold` when the focus-by-number modifier (⌘ on
+ * macOS, Alt on Windows and Linux) goes down alone, `release` when it comes up, `other` for any other key going down,
+ * which cancels a hold still waiting to show them. Null for other key releases, and for every key on Windows and Linux
+ * without `altFocuses`, where Alt+1–Alt+9 reach the shell.
+ */
+export function indexHintKey(
+  event: KeyChord & { type: string },
+  platform: Platform,
+  altFocuses = true,
+): "hold" | "release" | "other" | null {
+  if (platform !== "macos" && !altFocuses) return null;
+  const modifier = platform === "macos" ? "Meta" : "Alt";
+  if (event.type === "keyup") return event.key === modifier ? "release" : null;
+  if (event.type !== "keydown") return null;
+  const alone =
+    platform === "macos"
+      ? event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey
+      : event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey;
+  return event.key === modifier && alone ? "hold" : "other";
 }
 
 /**
@@ -224,14 +282,16 @@ export function zenAction(event: KeyChord, platform: Platform): "zen" | null {
 }
 
 /**
- * Whether a key press minimizes the focused pane: ⇧⌘M on macOS, Ctrl+Shift+M on Windows and Linux. Null when it
- * belongs to the shell. ⌘M without Shift stays macOS's window minimize, and plain Ctrl+M stays the shell's Enter.
+ * Whether a key press minimizes the focused pane (⇧⌘M on macOS, Ctrl+Shift+M on Windows and Linux) or restores the
+ * pane minimized last (⌥⇧⌘M, Ctrl+Alt+Shift+M). Null when it belongs to the shell. ⌘M without Shift stays macOS's
+ * window minimize, and plain Ctrl+M stays the shell's Enter. M is read by `code` too, since ⌥ changes the key.
  */
-export function minimizeAction(event: KeyChord, platform: Platform): "minimize" | null {
+export function minimizeAction(event: KeyChord, platform: Platform): MinimizeAction | null {
   const isM = event.key.toLowerCase() === "m" || event.code === "KeyM";
-  if (!isM || !event.shiftKey || event.altKey) return null;
-  if (platform === "macos") return event.metaKey && !event.ctrlKey ? "minimize" : null;
-  return event.ctrlKey && !event.metaKey ? "minimize" : null;
+  if (!isM || !event.shiftKey) return null;
+  const chord = platform === "macos" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (!chord) return null;
+  return event.altKey ? "restore" : "minimize";
 }
 
 /**
@@ -257,8 +317,9 @@ export function findAction(event: KeyChord, platform: Platform): FindAction | nu
 /**
  * Which tab action a key press asks for, or null when the key belongs to the shell.
  * macOS: ⇧⌘T new, ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab next and previous, ⌃⇧⌘] / ⌃⇧⌘[ move the pane. Windows
- * and Linux: Ctrl+Alt+Shift+T new, Ctrl+PageDown / Ctrl+PageUp next and previous, Ctrl+Shift+PageDown /
- * Ctrl+Shift+PageUp move the pane. The brackets are read by `code`, since Shift turns them into braces.
+ * and Linux: Ctrl+Alt+Shift+T new, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp next and previous,
+ * Ctrl+Shift+PageDown / Ctrl+Shift+PageUp move the pane. The brackets are read by `code`, since Shift turns them into
+ * braces.
  */
 export function tabAction(event: KeyChord, platform: Platform): TabAction | null {
   const key = event.key.toLowerCase();
@@ -276,6 +337,7 @@ export function tabAction(event: KeyChord, platform: Platform): TabAction | null
   }
   if (event.metaKey || !event.ctrlKey) return null;
   if (event.altKey) return event.shiftKey && (key === "t" || event.code === "KeyT") ? "new" : null;
+  if (event.key === "Tab") return event.shiftKey ? "previous" : "next";
   const page = event.key === "PageDown" ? 1 : event.key === "PageUp" ? -1 : 0;
   if (page === 0) return null;
   if (event.shiftKey) return page > 0 ? "moveNext" : "movePrevious";

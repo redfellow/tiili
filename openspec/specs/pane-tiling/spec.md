@@ -36,7 +36,7 @@ Panes SHALL be laid out in a grid whose column count for n panes depends on the 
 - **THEN** the remaining 3 panes re-flow into the 3-pane layout
 
 ### Requirement: Pane shortcuts
-The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and Linux, close the focused pane with ⌘W / Ctrl+Shift+W, and focus pane N (1–9) of the shown tab with ⌘N on macOS and Alt+N on Windows and Linux. Clicking a pane SHALL focus it. Closing the last pane SHALL close the window.
+The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and Linux, close the focused pane with ⌘W / Ctrl+Shift+W, and focus pane N (1–9) of the shown tab with ⌘N on macOS and Alt+N on Windows and Linux. The digit SHALL be read from the physical key, so layouts that type digits with Shift (AZERTY) work too. Clicking a pane SHALL focus it. Closing the last pane SHALL close the window.
 
 #### Scenario: Open and close
 - **WHEN** the user presses the platform's new-terminal shortcut, then the close shortcut
@@ -46,6 +46,10 @@ The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and
 - **WHEN** three panes are open and the user presses ⌘2 (Alt+2 on Windows and Linux)
 - **THEN** the second pane gets focus and the key is not sent to any shell
 
+#### Scenario: Focus by number on AZERTY
+- **WHEN** three panes are open on a French AZERTY keyboard and the user presses ⌘ with the 2 key, which types é
+- **THEN** the second pane gets focus and the key is not sent to any shell
+
 #### Scenario: Focus by number in a tab
 - **WHEN** the shown tab has two panes and another tab has three, and the user presses ⌘3
 - **THEN** nothing changes
@@ -53,6 +57,39 @@ The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and
 #### Scenario: Last pane closed
 - **WHEN** one pane is open and the user presses the close shortcut
 - **THEN** the window closes
+
+### Requirement: Focus by direction
+⌥⌘+arrow on macOS and Alt+arrow on Windows and Linux (not Ctrl+Alt+arrow, a workspace key in GNOME, Cinnamon and Xfce) SHALL focus the pane on that side of the focused one, by where the panes sit on screen: of the panes wholly on that side, one sharing rows or columns with the focused pane SHALL win, then the closest, then the nearest by centre, then the first in grid order. At the edge nothing SHALL change. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
+
+#### Scenario: Focus by direction
+- **WHEN** four panes are open in a 2×2 grid, pane 1 has the focus and the user presses ⌥⌘→ (Alt+→ on Windows and Linux)
+- **THEN** pane 2 gets focus and the shell receives nothing
+
+#### Scenario: Short last row
+- **WHEN** five panes are open, three over two, pane 5 (the right half of the last row) has the focus and the user presses ⌥⌘↑
+- **THEN** pane 3, whose centre is nearest, gets focus
+
+#### Scenario: Edge of the grid
+- **WHEN** the focused pane is in the leftmost column and the user presses ⌥⌘←
+- **THEN** the focus stays and the shell receives nothing
+
+### Requirement: Next and previous pane
+⌘] and ⌘[ on macOS and Ctrl+Shift+] and Ctrl+Shift+[ on Windows and Linux SHALL focus the next and previous pane of the shown tab in grid order, wrapping at either end. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
+
+#### Scenario: Next and previous pane
+- **WHEN** three panes are open, the third has the focus and the user presses ⌘]
+- **THEN** the first pane gets focus
+
+### Requirement: Pane numbers while the focus key is held
+Holding ⌘ on macOS, or Alt on Windows and Linux, alone for 300 ms SHALL show each of the shown tab's first nine panes' numbers first in their chips. Releasing the key or leaving the window SHALL hide them; another key pressed before then SHALL keep them from showing. With the "Alt+1–9 and Alt+arrows focus panes" setting off, Alt SHALL not show them.
+
+#### Scenario: Pane numbers
+- **WHEN** three panes are open and the user holds ⌘ for half a second
+- **THEN** their chips show 1, 2 and 3, and they go once ⌘ is released
+
+#### Scenario: Quick shortcut
+- **WHEN** the user presses ⌘2 at once
+- **THEN** the second pane gets focus and no numbers show
 
 ### Requirement: PTY size follows the pane
 Each pane SHALL send its own rows and columns to its pseudo-terminal when the layout or window size changes, sending at most one resize per pane after resizing settles and none when the size is unchanged.
@@ -341,11 +378,15 @@ A new tab SHALL open beside the shown tab with one pane in the focused pane's fo
 - **THEN** a new tab opens beside it with a fresh pane and is shown, and the first tab keeps its pane
 
 ### Requirement: Tab shortcuts
-New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
+New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
 
 #### Scenario: Next tab
 - **WHEN** a Linux window has two tabs and the user presses Ctrl+PageDown on the second
 - **THEN** the first tab is shown and the shell receives nothing
+
+#### Scenario: Ctrl+Tab on Windows and Linux
+- **WHEN** a Windows window has two tabs and the user presses Ctrl+Tab on the first
+- **THEN** the second tab is shown and the shell receives nothing
 
 #### Scenario: Move pane to next tab
 - **WHEN** the user presses ⌃⇧⌘] in a pane of the first of two tabs

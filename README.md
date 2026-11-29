@@ -91,10 +91,14 @@ step:
 | New terminal | ⌘T | Ctrl+Shift+T |
 | Close terminal | ⌘W | Ctrl+Shift+W |
 | Focus terminal 1–9 | ⌘1–⌘9 | Alt+1–Alt+9 |
+| Focus the pane on that side | ⌥⌘ + arrow | Alt + arrow |
+| Focus the next pane | ⌘] | Ctrl+Shift+] |
+| Focus the previous pane | ⌘[ | Ctrl+Shift+[ |
 | Focus the terminal that needs you | ⌘J | Ctrl+Shift+J |
 | Move pane | ⌃⌘ + arrow | Ctrl+Alt+Shift + arrow |
 | Reset grid | ⌃⌘0 | Ctrl+Alt+Shift+0 |
 | Minimize pane | ⇧⌘M | Ctrl+Shift+M |
+| Restore the pane minimized last | ⌥⇧⌘M | Ctrl+Alt+Shift+M |
 | New window | ⌘N | Ctrl+Shift+N |
 | Move pane to a new window | ⌃⌘N | Ctrl+Alt+Shift+N |
 
@@ -103,8 +107,8 @@ step:
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
 | New tab | ⇧⌘T | Ctrl+Alt+Shift+T |
-| Next tab | ⇧⌘] or ⌃Tab | Ctrl+PageDown |
-| Previous tab | ⇧⌘[ or ⌃⇧Tab | Ctrl+PageUp |
+| Next tab | ⇧⌘] or ⌃Tab | Ctrl+Tab or Ctrl+PageDown |
+| Previous tab | ⇧⌘[ or ⌃⇧Tab | Ctrl+Shift+Tab or Ctrl+PageUp |
 | Move pane to the next tab | ⌃⇧⌘] | Ctrl+Shift+PageDown |
 | Move pane to the previous tab | ⌃⇧⌘[ | Ctrl+Shift+PageUp |
 
@@ -122,7 +126,7 @@ step:
 | --- | --- | --- |
 | Copy | ⌘C | Ctrl+Shift+C |
 | Paste | ⌘V | Ctrl+Shift+V |
-| Select all | ⌘A | — |
+| Select all | ⌘A | Ctrl+Shift+A |
 | Larger text | ⌘= | Ctrl+= |
 | Smaller text | ⌘− | Ctrl+− |
 | Reset text size | ⌘0 | Ctrl+0 |
