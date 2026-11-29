@@ -8,15 +8,16 @@ never lands in a pane's terminal on top of a running program, and never shows on
 ## Requirements
 
 ### Requirement: Errors show as notices outside the panes
-When an action the user asked for fails (copy, paste, opening Settings, a new pane, tab or window, closing or moving a
-pane or tab, opening a link, applying or saving a setting), tiili SHALL show a notice saying what failed in plain words,
-with the raw error as its tooltip and in the console. Such errors SHALL NOT be written into a pane's terminal. Only a
-shell that could not start SHALL say so in its own pane's terminal, and only a window that could not open any pane
-SHALL show the error in place of the panes.
+When an action the user asked for fails, tiili SHALL show a notice saying what failed in plain words, with the raw
+error as its tooltip and in the console. Such errors SHALL NOT be written into a pane's terminal.
 
 #### Scenario: Paste with nothing to paste
 - **WHEN** vim runs full screen in the focused pane and the user pastes while the clipboard holds an image
 - **THEN** a notice reads "Couldn't paste: the clipboard is empty or not text." and nothing is written into the pane
+
+#### Scenario: Shell or window cannot start
+- **WHEN** a shell cannot start, or a window cannot open any pane
+- **THEN** a shell that could not start says so in its own pane's terminal, and a window with no pane shows the error in place of the panes
 
 #### Scenario: Settings window fails to open
 - **WHEN** the user clicks the Settings button and the settings window cannot open
