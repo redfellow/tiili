@@ -148,24 +148,43 @@ export function layoutAction(event: KeyChord, platform: Platform): LayoutAction 
   return null;
 }
 
+/** Characters other shortcuts are read by, which some layouts type on the US bracket keys (Dvorak's / and =, German's +). */
+const NOT_BRACKETS: ReadonlySet<string> = new Set(["/", "?", "=", "+", "-"]);
+
+/**
+ * Which bracket a key press stands for: 1 for ] (or }), -1 for [ (or {), else 0. The character typed counts first, so
+ * layouts that type the brackets with Option or AltGr (⌥⌘9 types ] on a Finnish Mac) work. Without Option or AltGr,
+ * the US bracket keys count too, wherever the layout puts them (Finnish ¨ and å), unless they type another shortcut's
+ * character.
+ */
+function bracketOf(event: KeyChord): 1 | -1 | 0 {
+  if (event.key === "]" || event.key === "}") return 1;
+  if (event.key === "[" || event.key === "{") return -1;
+  if (event.altKey || NOT_BRACKETS.has(event.key)) return 0;
+  return event.code === "BracketRight" ? 1 : event.code === "BracketLeft" ? -1 : 0;
+}
+
 /**
  * Which focus action a key press asks for, or null when the key belongs to the shell.
- * macOS: ⌥⌘+arrow focuses the pane on that side, ⌘] and ⌘[ the next and previous pane. Windows and Linux: Alt+arrow
- * and Ctrl+Shift+] / Ctrl+Shift+[. Alt+arrow, not Ctrl+Alt+arrow, which GNOME, Cinnamon and Xfce keep for switching
- * workspaces; without `altFocuses` (the Alt keys focus panes setting) it reaches the shell. The brackets are read by
- * `code`, since Shift turns them into braces.
+ * macOS: ⌥⌘+arrow focuses the pane on that side, ⌘] and ⌘[ the next and previous pane; ⌘ with Option typing the
+ * bracket counts too. Windows and Linux: Alt+arrow and Ctrl+Shift+] / Ctrl+Shift+[. Alt+arrow, not Ctrl+Alt+arrow,
+ * which GNOME, Cinnamon and Xfce keep for switching workspaces; without `altFocuses` (the Alt keys focus panes
+ * setting) it reaches the shell. Ctrl+Alt is AltGr on Windows, which types the brackets on many layouts, so there the
+ * bracket keys take Ctrl+Shift without Alt, on the US bracket keys' places (Finnish ¨ and å), and AltGr typing reaches
+ * the shell.
  */
 export function focusAction(event: KeyChord, platform: Platform, altFocuses = true): FocusAction | null {
-  const bracket = event.code === "BracketRight" ? "next" : event.code === "BracketLeft" ? "previous" : null;
+  const bracket = bracketOf(event);
+  const step = bracket > 0 ? "next" : bracket < 0 ? "previous" : null;
   const dir = ARROWS[event.key];
   if (platform === "macos") {
     if (!event.metaKey || event.ctrlKey || event.shiftKey) return null;
-    if (event.altKey) return dir ? { towards: dir } : null;
-    return bracket;
+    if (event.altKey && dir) return { towards: dir };
+    return step;
   }
   if (event.metaKey) return null;
   if (event.altKey && !event.ctrlKey && !event.shiftKey) return altFocuses && dir ? { towards: dir } : null;
-  if (event.ctrlKey && event.shiftKey && !event.altKey) return bracket;
+  if (event.ctrlKey && event.shiftKey && !event.altKey) return step;
   return null;
 }
 
@@ -329,23 +348,24 @@ export function findAction(event: KeyChord, platform: Platform): FindAction | nu
 
 /**
  * Which tab action a key press asks for, or null when the key belongs to the shell.
- * macOS: ⇧⌘T new, ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab next and previous, ⌃⇧⌘] / ⌃⇧⌘[ move the pane. Windows
- * and Linux: Ctrl+Alt+Shift+T new, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp next and previous,
- * Ctrl+Shift+PageDown / Ctrl+Shift+PageUp move the pane. The brackets are read by `code`, since Shift turns them into
- * braces.
+ * macOS: ⇧⌘T new, ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab next and previous, ⌃⇧⌘] / ⌃⇧⌘[ move the pane; ⌥ held
+ * to type the bracket (⇧⌥⌘9 on a Finnish Mac) counts too. Windows and Linux: Ctrl+Alt+Shift+T new, Ctrl+Tab /
+ * Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp next and previous, Ctrl+Shift+PageDown / Ctrl+Shift+PageUp move the
+ * pane.
  */
 export function tabAction(event: KeyChord, platform: Platform): TabAction | null {
   const key = event.key.toLowerCase();
   if (platform === "macos") {
-    if (event.altKey) return null;
-    const bracket = event.code === "BracketRight" ? 1 : event.code === "BracketLeft" ? -1 : 0;
     if (event.metaKey && event.shiftKey) {
-      if (!event.ctrlKey && (key === "t" || event.code === "KeyT")) return "new";
+      if (!event.ctrlKey && !event.altKey && (key === "t" || event.code === "KeyT")) return "new";
+      const bracket = bracketOf(event);
       if (bracket === 0) return null;
       if (event.ctrlKey) return bracket > 0 ? "moveNext" : "movePrevious";
       return bracket > 0 ? "next" : "previous";
     }
-    if (event.ctrlKey && !event.metaKey && event.key === "Tab") return event.shiftKey ? "previous" : "next";
+    if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "Tab") {
+      return event.shiftKey ? "previous" : "next";
+    }
     return null;
   }
   if (event.metaKey || !event.ctrlKey) return null;

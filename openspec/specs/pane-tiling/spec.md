@@ -74,11 +74,15 @@ The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and
 - **THEN** the focus stays and the shell receives nothing
 
 ### Requirement: Next and previous pane
-⌘] and ⌘[ on macOS and Ctrl+Shift+] and Ctrl+Shift+[ on Windows and Linux SHALL focus the next and previous pane of the shown tab in grid order, wrapping at either end. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
+⌘] and ⌘[ on macOS and Ctrl+Shift+] and Ctrl+Shift+[ on Windows and Linux SHALL focus the next and previous pane of the shown tab in grid order, wrapping at either end. On macOS they SHALL be Shell menu items. The brackets SHALL be read by the character typed as well as by the US bracket keys, so on macOS a layout that types them with Option works too (⌥⌘9 is ⌘] on a Finnish Mac). No key SHALL reach the shell.
 
 #### Scenario: Next and previous pane
 - **WHEN** three panes are open, the third has the focus and the user presses ⌘]
 - **THEN** the first pane gets focus
+
+#### Scenario: Bracket typed with Option
+- **WHEN** two panes are open on a Mac with a Finnish keyboard, the first has the focus and the user presses ⌥⌘9, which types ]
+- **THEN** the second pane gets focus and the shell receives nothing
 
 ### Requirement: Pane numbers while the focus key is held
 Holding ⌘ on macOS, or Alt on Windows and Linux, alone for 300 ms SHALL show each of the shown tab's first nine panes' numbers first in their chips. Releasing the key or leaving the window SHALL hide them; another key pressed before then SHALL keep them from showing. With the "Alt+1–9 and Alt+arrows focus panes" setting off, Alt SHALL not show them.
@@ -315,7 +319,7 @@ While a pane glides, its terminal and title SHALL scale evenly rather than stret
 - **THEN** its terminal and title are never drawn stretched or squashed during the glide
 
 ### Requirement: Zen mode
-Each window SHALL have a Zen mode that shows only one pane, centred horizontally at the Zen width and full height of the pane area, with the window background on both sides. Other panes SHALL stay open, hidden, keeping their shells, output and PTY size. Leaving Zen SHALL restore the grid with its order, sizes and tiling mode. With one pane, Zen SHALL not apply.
+Each window SHALL have a Zen mode that shows only one pane, centred horizontally at the Zen width and full height of the pane area, with the window background on both sides. Other panes SHALL stay open, hidden, keeping their shells, output and PTY size. Leaving Zen SHALL restore the grid with its order, sizes and tiling mode, each pane drawn in the theme in use, also when the theme changed while it was hidden. With one pane, Zen SHALL not apply.
 
 #### Scenario: Enter and leave
 - **WHEN** three panes are open and the user turns Zen on in the second, then off
@@ -328,6 +332,10 @@ Each window SHALL have a Zen mode that shows only one pane, centred horizontally
 #### Scenario: Last-but-one closed
 - **WHEN** Zen is on with two panes and one closes
 - **THEN** Zen ends and the remaining pane fills the window
+
+#### Scenario: Theme changed while hidden
+- **WHEN** Settings previews another theme, the user turns Zen on in one of two panes, discards Settings and turns Zen off
+- **THEN** both panes show the saved theme's colours without waiting for output
 
 ### Requirement: Zen toggle
 Each pane's title row SHALL have a Zen icon at its right end, shown while the pointer is over the pane or while it carries the attention dot, hidden with one pane, lit in the accent colour while that pane is in Zen, with tooltip "Zen mode" and the shortcut. Clicking it, double-clicking the title row, ⇧⌘↩ on macOS, Ctrl+Shift+Enter on Windows and Linux, and Shell ▸ Zen Mode on macOS SHALL toggle Zen for the focused pane. The shortcut SHALL not reach the shell.
@@ -378,7 +386,7 @@ A new tab SHALL open beside the shown tab with one pane in the focused pane's fo
 - **THEN** a new tab opens beside it with a fresh pane and is shown, and the first tab keeps its pane
 
 ### Requirement: Tab shortcuts
-New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
+New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items, and the brackets SHALL be read by the character typed as well as by the US bracket keys, so a layout that types them with Option works too (⇧⌥⌘9 is ⇧⌘] on a Finnish Mac). No key SHALL reach the shell.
 
 #### Scenario: Next tab
 - **WHEN** a Linux window has two tabs and the user presses Ctrl+PageDown on the second
@@ -391,6 +399,10 @@ New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Nex
 #### Scenario: Move pane to next tab
 - **WHEN** the user presses ⌃⇧⌘] in a pane of the first of two tabs
 - **THEN** the pane moves last into the second tab's grid, that tab is shown and the pane is focused
+
+#### Scenario: Tab key typed with Option
+- **WHEN** a Mac with a Finnish keyboard has two tabs and the user presses ⇧⌥⌘9, which types }, on the first
+- **THEN** the second tab is shown and the shell receives nothing
 
 ### Requirement: Move a pane to another tab
 The pane's right-click menu SHALL offer Move to Tab ▸, listing the window's other tabs and, when the pane's tab has more than one pane, New Tab. Dragging a pane's grab strip onto a tab in the strip SHALL move it there. A moved pane SHALL keep its shell and scrollback, join the target grid last, and that tab SHALL be shown with the pane focused.

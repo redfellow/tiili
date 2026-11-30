@@ -300,8 +300,8 @@ export class Tab {
 
   /**
    * Sets which pane Zen shows, or none, without laying the panes out again. Panes that hide hold their terminal's
-   * size, so their shells keep the grid size; panes that show again refit once. Ignored for a missing pane and while
-   * one pane is open.
+   * size, so their shells keep the grid size; panes that show again refit and redraw once. Ignored for a missing pane
+   * and while one pane is open.
    */
   setZen(id: PaneId | undefined): void {
     const next = id !== undefined && this.panes.length > 1 && this.byId(id) ? id : undefined;
@@ -311,7 +311,10 @@ export class Tab {
     for (const pane of this.panes) {
       const hidden = this.hiddenByZen(pane);
       if (hidden && !wasHidden.has(pane)) pane.terminal?.holdSize();
-      else if (!hidden && wasHidden.has(pane)) pane.terminal?.releaseSize(true);
+      else if (!hidden && wasHidden.has(pane)) {
+        pane.terminal?.releaseSize(true);
+        pane.terminal?.repaint();
+      }
     }
   }
 
@@ -389,12 +392,15 @@ export class Tab {
     this.container.hidden = true;
   }
 
-  /** Shows the tab: each terminal on screen refits once to its pane; Zen's hidden panes keep their size. */
+  /** Shows the tab: each terminal on screen refits and redraws once; Zen's hidden panes keep their size. */
   show(): void {
     if (!this.hidden) return;
     this.hidden = false;
     this.container.hidden = false;
-    this.shownPanes().forEach((pane) => pane.terminal?.releaseSize(true));
+    this.shownPanes().forEach((pane) => {
+      pane.terminal?.releaseSize(true);
+      pane.terminal?.repaint();
+    });
   }
 
   /** Takes the tab out of its window. */
