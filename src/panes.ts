@@ -10,6 +10,7 @@ import type {
   PaneMovePayload,
   PaneAttentionRequest,
   PaneOpenRequest,
+  PaneReadRequest,
   SessionId,
   TabMenuId,
   TabMovePayload,
@@ -221,6 +222,8 @@ export class Panes {
   private reportedOrder = "";
   /** Every marked session app-wide, so a pane that arrives from another window shows its mark. */
   private marks = new Map<number, AttentionMark>();
+  /** Every session app-wide the user shared with agents, so `tiili read` and `tiili send` from any pane reach it. */
+  private shares = new Set<SessionId>();
   /** The pending state report for the next launch, once changes settle. */
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** The state reports in flight, one after another so an older one never lands after a newer one. */
@@ -361,6 +364,18 @@ export class Panes {
         control.minimized(request.requestId, error).catch((e: unknown) => console.error(e));
       });
       await backend.onAppEvent("pane-attention-request", (request) => panes.attentionRequested(request));
+      await backend.onAppEvent("pane-read-request", (request) => {
+        panes
+          .readRequested(request)
+          .then(
+            (text) => control.read(request.requestId, { text }),
+            (error: unknown) =>
+              control.read(request.requestId, { error: error instanceof Error ? error.message : String(error) }),
+          )
+          .catch((error: unknown) => console.error(error));
+      });
+      await backend.onAppEvent("pane-shares-changed", ({ sessions }) => panes.showShares(sessions));
+      panes.showShares(await control.shares().catch(() => []));
     }
     if (backend.closing) {
       const closing = backend.closing;
@@ -967,6 +982,15 @@ export class Panes {
         others.push({ label: "New Tab", action: () => this.moveToTab(pane, "new") });
       }
       if (others.length > 0) items.push({ label: "Move to Tab", items: others });
+    }
+    const control = this.backend.paneControl;
+    const session = pane?.terminal ? pane.session : undefined;
+    if (control && session !== undefined) {
+      const shared = this.shares.has(session);
+      items.push({
+        label: shared ? "Stop Sharing with Agents" : "Share with Agents",
+        action: () => control.share(session, !shared).catch((error: unknown) => this.report(error)),
+      });
     }
     const moves = this.backend.moves;
     if (moves) {
@@ -1656,6 +1680,7 @@ export class Panes {
     if (!this.started.has(pane)) this.started.set(pane, Date.now());
     this.reportOrder();
     showPaneAttention(pane.element, pane.chip, this.marks.get(session));
+    showShared(pane, this.shares);
     if (pane === this.current()) this.showTitle();
     const place = this.places.get(session);
     if (place) this.showPlace(pane, place);
@@ -1782,6 +1807,20 @@ export class Panes {
     else if (!this.minimize(pane)) throw new Error(LAST_VISIBLE_PANE);
     // The focus moves only when a minimized pane had it, but re-rendering the grid can take the keyboard.
     if (focused && hadKeyboard) give(focused);
+  }
+
+  /** `tiili read`: the text of the pane running `session`, its screen or its last `lines` lines. */
+  async readRequested(request: PaneReadRequest): Promise<string> {
+    const pane = this.everyPane().find((p) => p.session === request.session);
+    if (!pane) throw new Error(`no pane runs session ${request.session} in this window`);
+    if (!pane.terminal) throw new Error(`pane ${request.session} is not a terminal`);
+    return pane.terminal.text(request.lines ?? undefined);
+  }
+
+  /** Shows `sessions`, every session shared with agents app-wide, on this window's panes. */
+  private showShares(sessions: SessionId[]): void {
+    this.shares = new Set(sessions);
+    for (const pane of this.everyPane()) showShared(pane, this.shares);
   }
 
   /** `tiili close`: closes the pane running `session` as its close control would, without asking. */
@@ -2148,4 +2187,10 @@ export class Panes {
     }
     showError(message, error);
   }
+}
+
+/** Marks `pane` as shared with agents when its session is one of `shares`, or clears the mark. */
+function showShared(pane: Pane, shares: Set<SessionId>): void {
+  if (pane.session !== undefined && shares.has(pane.session)) pane.element.dataset.shared = "";
+  else pane.element.removeAttribute("data-shared");
 }

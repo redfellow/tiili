@@ -50,6 +50,16 @@ export interface PaneMinimizeRequest {
 }
 
 /**
+ * The window is asked by `tiili read` for the text of the pane running `session`: its screen, or its last `lines`
+ * lines of scrollback and screen; it answers {@link PaneControl.read}.
+ */
+export interface PaneReadRequest {
+  requestId: number;
+  session: SessionId;
+  lines: number | null;
+}
+
+/**
  * `tiili attention` from the pane running `session`: mark it with `message` as a notification escape code would, or
  * with `clear` take its mark away.
  */
@@ -72,6 +82,12 @@ export interface PaneControl {
    * bottom) followed by the tab's minimized panes, which `tiili list` follows, and which of them are `minimized`.
    */
   setOrder(tabs: SessionId[][], minimized: SessionId[]): Promise<void>;
+  /** Answers read request `requestId`: the pane's text, else why it could not be read. */
+  read(requestId: number, result: { text: string } | { error: string }): Promise<void>;
+  /** Shares session `id`'s pane with agents, so `tiili read` and `tiili send` from any pane reach it, or stops. */
+  share(id: SessionId, shared: boolean): Promise<void>;
+  /** The sessions shared with agents, app-wide. */
+  shares(): Promise<SessionId[]>;
 }
 
 /**
@@ -215,8 +231,9 @@ export interface SettingsWindows {
  * saved, the ask to focus this window's Heynote pane, the Move to Window ▸ choice (the target window's label), a
  * pane arriving from another window, settings this window's settings window previews and that window having closed,
  * the panes that need the user (every window hears these), the ask to focus one of this window's marked panes and
- * `tiili open` asking this window for a pane, the app ending, which asks this window to save itself, and closing this
- * window or quitting, which asks this window whether it may.
+ * `tiili open` asking this window for a pane, `tiili read` asking it for a pane's text, the panes shared with agents
+ * (every window hears these), the app ending, which asks this window to save itself, and closing this window or
+ * quitting, which asks this window whether it may.
  */
 export interface AppEvents {
   clipboard: "copy" | "paste" | "selectAll" | "find" | "findNext" | "findPrevious";
@@ -249,6 +266,8 @@ export interface AppEvents {
   "pane-close-request": PaneCloseRequest;
   "pane-minimize-request": PaneMinimizeRequest;
   "pane-attention-request": PaneAttentionRequest;
+  "pane-read-request": PaneReadRequest;
+  "pane-shares-changed": { sessions: SessionId[] };
   "session-flush": undefined;
   "close-confirm": "window" | "app";
 }

@@ -108,6 +108,49 @@ impl Handler for Recorder {
         }
     }
 
+    fn read(
+        &self,
+        caller: SessionId,
+        target: SessionId,
+        lines: Option<u32>,
+    ) -> Result<String, CliError> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((caller, Op::Read { target, lines }));
+        // Pane 5 stands for one not shared with agents, pane 6 for one that is gone.
+        match target {
+            5 => Err(CliError::NotShared(
+                "pane 5 is not shared with agents".into(),
+            )),
+            6 => Err(CliError::NoSuchPane("there is no pane 6".into())),
+            _ => Ok(format!("$ echo hi\nhi\n{}", lines.unwrap_or(0))),
+        }
+    }
+
+    fn send(
+        &self,
+        caller: SessionId,
+        target: SessionId,
+        text: &str,
+        enter: bool,
+    ) -> Result<(), CliError> {
+        self.0.lock().unwrap().push((
+            caller,
+            Op::Send {
+                target,
+                text: text.to_string(),
+                enter,
+            },
+        ));
+        match target {
+            5 => Err(CliError::NotShared(
+                "pane 5 is not shared with agents".into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     fn panes(&self) -> Result<Vec<PaneInfo>, String> {
         self.0.lock().unwrap().push((0, Op::Panes));
         Ok(vec![PaneInfo {
@@ -119,7 +162,7 @@ impl Handler for Recorder {
     }
 }
 
-/// The pane the recorder lists: every field of the record set, minimized too, so all of it crosses the wire.
+/// The pane the recorder lists: every field of the record set, minimized and shared too, so all of it crosses the wire.
 fn tmp_pane(id: SessionId) -> PaneInfo {
     PaneInfo {
         id,
@@ -141,6 +184,7 @@ fn tmp_pane(id: SessionId) -> PaneInfo {
         key: Some("dev".into()),
         opened_by_you: true,
         minimized: true,
+        shared: true,
     }
 }
 
@@ -457,4 +501,56 @@ fn panes_need_no_token_but_list_still_does() {
     let refused = respond(r#"{"protocol":1,"pane":3,"op":"list"}"#, TOKEN, &recorder);
     assert!(refused.contains(r#""code":"bad_token""#), "{refused}");
     assert_eq!(*recorder.0.lock().unwrap(), vec![(0, Op::Panes)]);
+}
+
+/// An agent outside tiili: `tiili mcp` finds the app through its discovery file, private to the user, and with the
+/// agent token reads and types as the outside caller; anything else the token tries is refused before the handler.
+/// The file goes when the server does.
+#[test]
+#[ignore = "host: binds a Unix socket, which the sandbox refuses; the cargo-test-host release check runs it"]
+fn an_agent_outside_finds_the_app_and_only_reads_and_sends() {
+    use tiili_lib::control::OUTSIDE;
+    use tiili_lib::control_server::{discovery_path, Tokens};
+    use tiili_lib::mcp::{Discovered, Reach};
+
+    const AGENT: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    let dir = temp_dir("agent");
+    let recorder = Arc::new(Recorder::default());
+    let tokens = Tokens {
+        pane: TOKEN.into(),
+        agent: AGENT.into(),
+    };
+    let mut server = bind(&dir, tokens, recorder.clone()).expect("binds");
+    server.advertise(&dir, AGENT).expect("advertises");
+    let file = discovery_path(&dir, std::process::id());
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let app = Discovered { dir: dir.clone() };
+    let read = Op::Read {
+        target: 3,
+        lines: Some(20),
+    };
+    assert_eq!(
+        app.request(&read),
+        Ok(Reply::Text("$ echo hi\nhi\n20".into()))
+    );
+    let send = Op::Send {
+        target: 3,
+        text: "ls".into(),
+        enter: true,
+    };
+    assert_eq!(app.request(&send), Ok(Reply::Done));
+    assert_eq!(
+        app.request(&Op::Close { target: 3 }).map_err(|e| e.code()),
+        Err("not_shared")
+    );
+    assert_eq!(
+        *recorder.0.lock().unwrap(),
+        vec![(OUTSIDE, read), (OUTSIDE, send)]
+    );
+
+    drop(server);
+    assert!(!file.exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

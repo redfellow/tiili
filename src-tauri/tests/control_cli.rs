@@ -242,6 +242,49 @@ mod listener {
             Ok(())
         }
 
+        fn read(
+            &self,
+            caller: SessionId,
+            target: SessionId,
+            lines: Option<u32>,
+        ) -> Result<String, CliError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((caller, Op::Read { target, lines }));
+            // Pane 5 stands for one not shared with agents, pane 6 for one that is gone.
+            match target {
+                5 => Err(CliError::NotShared(
+                    "pane 5 is not shared with agents".into(),
+                )),
+                6 => Err(CliError::NoSuchPane("there is no pane 6".into())),
+                _ => Ok(format!("$ echo hi\nhi\n{}", lines.unwrap_or(0))),
+            }
+        }
+
+        fn send(
+            &self,
+            caller: SessionId,
+            target: SessionId,
+            text: &str,
+            enter: bool,
+        ) -> Result<(), CliError> {
+            self.0.lock().unwrap().push((
+                caller,
+                Op::Send {
+                    target,
+                    text: text.to_string(),
+                    enter,
+                },
+            ));
+            match target {
+                5 => Err(CliError::NotShared(
+                    "pane 5 is not shared with agents".into(),
+                )),
+                _ => Ok(()),
+            }
+        }
+
         fn panes(&self) -> Result<Vec<PaneInfo>, String> {
             Ok(Vec::new())
         }
@@ -367,10 +410,10 @@ mod listener {
                     r#"{"ok":true,"protocol":1,"panes":["#,
                     r#"{"id":2,"self":true,"window":"main","cwd":"/work/app","host":null,"repo":null,"#,
                     r#""title":null,"label":"app","running":null,"attention":null,"#,
-                    r#""tab":1,"key":null,"opened_by_you":false,"minimized":false},"#,
+                    r#""tab":1,"key":null,"opened_by_you":false,"minimized":false,"shared":false},"#,
                     r#"{"id":3,"self":false,"window":"main","cwd":"/tmp","host":null,"repo":null,"#,
                     r#""title":"logs","label":"tmp","running":{"command":"npm run dev","program":null},"#,
-                    r#""attention":null,"tab":1,"key":"dev","opened_by_you":true,"minimized":false}]}"#,
+                    r#""attention":null,"tab":1,"key":"dev","opened_by_you":true,"minimized":false,"shared":false}]}"#,
                     "\n"
                 ),
                 Some((2, Op::List)),

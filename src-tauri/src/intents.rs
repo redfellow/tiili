@@ -41,7 +41,19 @@ pub const INTENTS: &[Intent] = &[
         name: "find-reuse",
         when: "you want to find a pane to reuse, read or close",
         recipe: "tiili list --json",
-        notes: "each pane in panes has id, cwd, title, running.command, tab, key, self and opened_by_you; tiili close works only on panes with opened_by_you true",
+        notes: "each pane in panes has id, cwd, title, running.command, tab, key, self, opened_by_you and shared; tiili close works only on panes with opened_by_you true",
+    },
+    Intent {
+        name: "look",
+        when: "you want to see what a pane shows: a server's log, a build, the user's shell",
+        recipe: "tiili read ID --lines 200",
+        notes: "prints the pane's last 200 lines as plain text (without --lines, its screen); it works on your own pane, panes you opened and panes with shared true, and for any other fails with not_shared: then ask the user to right-click the pane and choose Share with Agents",
+    },
+    Intent {
+        name: "type-into",
+        when: "a command should run in a pane you opened or the user shared, where the user watches it",
+        recipe: "tiili send ID --enter -- CMD",
+        notes: "types CMD into the pane and presses Enter, under the rule look has; then tiili read ID shows what it did, and tiili send ID -- $'\\x03' sends Ctrl+C",
     },
 ];
 
@@ -131,12 +143,12 @@ mod tests {
     #[test]
     fn prompt_fragment_lists_every_intent_and_recipe() {
         let prompt = render_prompt();
-        assert_eq!(INTENTS.len(), 4);
+        assert_eq!(INTENTS.len(), 6);
         for intent in INTENTS {
             assert!(prompt.contains(intent.name), "{}", intent.name);
             assert!(prompt.contains(intent.recipe), "{}", intent.name);
         }
-        assert_eq!(describe_intents().as_array().map(Vec::len), Some(4));
+        assert_eq!(describe_intents().as_array().map(Vec::len), Some(6));
     }
 
     #[test]

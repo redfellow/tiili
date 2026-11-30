@@ -20,6 +20,7 @@ pub mod intents;
 mod jump_list;
 pub mod launch;
 pub mod links;
+pub mod mcp;
 pub mod notes;
 pub mod pty;
 pub mod repo;
@@ -821,6 +822,7 @@ pub fn run() {
         .manage(MoveMenu::default())
         .manage(attention::Attention::default())
         .manage(control_app::PendingOpens::default())
+        .manage(control_app::PendingReads::default())
         .manage(control_app::PaneOpens::default())
         .manage(control_app::PaneOwners::default())
         .manage(control_app::ControlState::default())
@@ -966,6 +968,9 @@ pub fn run() {
             control_app::pane_open_done,
             control_app::pane_close_done,
             control_app::pane_minimize_done,
+            control_app::pane_read_done,
+            control_app::pane_share_set,
+            control_app::pane_shares_list,
             control_app::pane_order_set,
             links::link_open,
             links::path_resolve,

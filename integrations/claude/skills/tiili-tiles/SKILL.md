@@ -72,7 +72,23 @@ you write for another agent, and `tiili describe` lists it as `intents`.
   tiili list --json
   ```
 
-  Each pane in panes has id, cwd, title, running.command, tab, key, self and opened_by_you; tiili close works only on panes with opened_by_you true.
+  Each pane in panes has id, cwd, title, running.command, tab, key, self, opened_by_you and shared; tiili close works only on panes with opened_by_you true.
+
+- **look**: when you want to see what a pane shows: a server's log, a build, the user's shell.
+
+  ```sh
+  tiili read ID --lines 200
+  ```
+
+  Prints the pane's last 200 lines as plain text (without --lines, its screen); it works on your own pane, panes you opened and panes with shared true, and for any other fails with not_shared: then ask the user to right-click the pane and choose Share with Agents.
+
+- **type-into**: when a command should run in a pane you opened or the user shared, where the user watches it.
+
+  ```sh
+  tiili send ID --enter -- CMD
+  ```
+
+  Types CMD into the pane and presses Enter, under the rule look has; then tiili read ID shows what it did, and tiili send ID -- $'\x03' sends Ctrl+C.
 <!-- tiili:intents:end -->
 
 ### Run something beside you
@@ -85,6 +101,18 @@ tile, so running the recipe again is safe. Once the tile's command has exited, t
 
 When you no longer need it, close it with `tiili close <id>`. You can close only tiles you opened yourself; for any
 other tile tiili refuses with `not_opened_by_you`, and you ask the user to close it instead.
+
+### Look at and type into panes
+
+Use look to see what another pane shows instead of asking the user to paste it: `tiili read <id>` prints its screen
+as plain text, `--lines N` its last N lines. Use type-into to run a command in a pane where the user watches it,
+such as a shell you opened with run-beside or one the user shared: `tiili send <id> --enter -- <command>`, then
+`tiili read <id>` to see the result. Prefer run-beside with `tee` for long output you need in full.
+
+Both work on your own pane, panes you opened and panes the user shared with agents (`shared` true in
+`tiili list --json`; the pane's chip says "shared with agents"). For any other pane tiili refuses with `not_shared`:
+ask the user to right-click that pane and choose Share with Agents. Never type into a pane the user did not ask you
+to, and never type passwords or other secrets.
 
 ### Ask for the user
 

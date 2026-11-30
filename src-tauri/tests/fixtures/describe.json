@@ -329,6 +329,9 @@
                       "self": {
                         "type": "boolean"
                       },
+                      "shared": {
+                        "type": "boolean"
+                      },
                       "tab": {
                         "type": [
                           "integer",
@@ -359,7 +362,8 @@
                       "tab",
                       "key",
                       "opened_by_you",
-                      "minimized"
+                      "minimized",
+                      "shared"
                     ],
                     "type": "object"
                   },
@@ -747,6 +751,247 @@
       "usage": "tiili restore [PANE]"
     },
     {
+      "args": [
+        {
+          "kind": "option",
+          "name": "--lines",
+          "required": false,
+          "summary": "the last N lines of scrollback and screen, up to 10000 (default: the screen)",
+          "value": "N"
+        },
+        {
+          "kind": "option",
+          "name": "--json",
+          "required": false,
+          "summary": "print one JSON object instead of text, also when it fails"
+        },
+        {
+          "kind": "positional",
+          "name": "PANE",
+          "required": true,
+          "summary": "the id of the pane to read"
+        }
+      ],
+      "errors": [
+        {
+          "code": "usage",
+          "exit": 2,
+          "suggestion": "run tiili help to see the commands",
+          "summary": "the arguments are not a tiili command"
+        },
+        {
+          "code": "not_in_pane",
+          "exit": 3,
+          "suggestion": "run tiili from a pane of the running tiili app",
+          "summary": "TIILI_SOCKET or TIILI_PANE is not set, or TIILI_PANE is not a pane id"
+        },
+        {
+          "code": "unreachable",
+          "exit": 4,
+          "suggestion": "check that the tiili app that opened this pane is still running",
+          "summary": "the tiili app at TIILI_SOCKET could not be reached"
+        },
+        {
+          "code": "bad_token",
+          "exit": 1,
+          "suggestion": "run tiili from a pane of the running tiili app",
+          "summary": "the app refused the request: TIILI_TOKEN is missing or not this run's"
+        },
+        {
+          "code": "malformed_request",
+          "exit": 1,
+          "suggestion": "use the tiili command of the running app, so both speak the same protocol",
+          "summary": "the app could not read the request"
+        },
+        {
+          "code": "not_shared",
+          "exit": 1,
+          "suggestion": "ask the user to share the pane: right-click it and choose Share with Agents",
+          "summary": "the pane is not this pane, was not opened by it, and the user has not shared it with agents"
+        },
+        {
+          "code": "no_such_pane",
+          "exit": 1,
+          "suggestion": "run tiili list to see the open panes",
+          "summary": "no open pane has that id"
+        },
+        {
+          "code": "read_failed",
+          "exit": 1,
+          "suggestion": "check that the pane is a terminal and still open in a tiili window",
+          "summary": "the app could not read the pane's text"
+        },
+        {
+          "code": "bad_reply",
+          "exit": 1,
+          "suggestion": "restart the tiili app, or update it to match this tiili command",
+          "summary": "the app sent a reply tiili could not read, or one without an error code"
+        }
+      ],
+      "exit_codes": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "name": "read",
+      "needs": [
+        "TIILI_SOCKET",
+        "TIILI_TOKEN",
+        "TIILI_PANE"
+      ],
+      "output": {
+        "json": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "oneOf": [
+            {
+              "properties": {
+                "ok": {
+                  "const": true
+                },
+                "protocol": {
+                  "type": "integer"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ok",
+                "protocol",
+                "text"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                },
+                "ok": {
+                  "const": false
+                },
+                "suggestion": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ok",
+                "code",
+                "error",
+                "suggestion"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "text": "the pane's text as plain lines, without colours or escape codes; with --json, one JSON object"
+      },
+      "summary": "Print a pane's text: this pane, one it opened with tiili open, or one the user shared with agents",
+      "usage": "tiili read PANE [--lines N] [--json]"
+    },
+    {
+      "args": [
+        {
+          "kind": "option",
+          "name": "--enter",
+          "required": false,
+          "summary": "press Enter after the text, so a shell runs it"
+        },
+        {
+          "kind": "positional",
+          "name": "PANE",
+          "required": true,
+          "summary": "the id of the pane to type into"
+        },
+        {
+          "kind": "rest",
+          "name": "TEXT",
+          "required": false,
+          "summary": "the text to type, its words joined by spaces; may be left out with --enter"
+        }
+      ],
+      "errors": [
+        {
+          "code": "usage",
+          "exit": 2,
+          "suggestion": "run tiili help to see the commands",
+          "summary": "the arguments are not a tiili command"
+        },
+        {
+          "code": "not_in_pane",
+          "exit": 3,
+          "suggestion": "run tiili from a pane of the running tiili app",
+          "summary": "TIILI_SOCKET or TIILI_PANE is not set, or TIILI_PANE is not a pane id"
+        },
+        {
+          "code": "unreachable",
+          "exit": 4,
+          "suggestion": "check that the tiili app that opened this pane is still running",
+          "summary": "the tiili app at TIILI_SOCKET could not be reached"
+        },
+        {
+          "code": "bad_token",
+          "exit": 1,
+          "suggestion": "run tiili from a pane of the running tiili app",
+          "summary": "the app refused the request: TIILI_TOKEN is missing or not this run's"
+        },
+        {
+          "code": "malformed_request",
+          "exit": 1,
+          "suggestion": "use the tiili command of the running app, so both speak the same protocol",
+          "summary": "the app could not read the request"
+        },
+        {
+          "code": "not_shared",
+          "exit": 1,
+          "suggestion": "ask the user to share the pane: right-click it and choose Share with Agents",
+          "summary": "the pane is not this pane, was not opened by it, and the user has not shared it with agents"
+        },
+        {
+          "code": "no_such_pane",
+          "exit": 1,
+          "suggestion": "run tiili list to see the open panes",
+          "summary": "no open pane has that id"
+        },
+        {
+          "code": "send_failed",
+          "exit": 1,
+          "suggestion": "check that the pane's program is still running",
+          "summary": "the app could not type into the pane"
+        },
+        {
+          "code": "bad_reply",
+          "exit": 1,
+          "suggestion": "restart the tiili app, or update it to match this tiili command",
+          "summary": "the app sent a reply tiili could not read, or one without an error code"
+        }
+      ],
+      "exit_codes": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "name": "send",
+      "needs": [
+        "TIILI_SOCKET",
+        "TIILI_TOKEN",
+        "TIILI_PANE"
+      ],
+      "output": {
+        "json": null,
+        "text": "nothing"
+      },
+      "summary": "Type text into a pane: one this pane opened with tiili open, or one the user shared with agents",
+      "usage": "tiili send PANE [--enter] -- TEXT..."
+    },
+    {
       "args": [],
       "errors": [
         {
@@ -768,6 +1013,29 @@
       },
       "summary": "Print the agent intents as text to paste into an agent's prompt, without contacting the app",
       "usage": "tiili prompt"
+    },
+    {
+      "args": [],
+      "errors": [
+        {
+          "code": "usage",
+          "exit": 2,
+          "suggestion": "run tiili help to see the commands",
+          "summary": "the arguments are not a tiili command"
+        }
+      ],
+      "exit_codes": [
+        0,
+        2
+      ],
+      "name": "mcp",
+      "needs": [],
+      "output": {
+        "json": null,
+        "text": "MCP (JSON-RPC 2.0) messages, one per line, with the tools list_panes, read_pane and send_to_pane; it finds the running app through its discovery file, and reads and types only into panes the user shared with agents"
+      },
+      "summary": "Serve tiili's shared panes to an agent outside tiili over MCP on stdin and stdout",
+      "usage": "tiili mcp"
     },
     {
       "args": [],
@@ -1212,9 +1480,21 @@
     },
     {
       "name": "find-reuse",
-      "notes": "each pane in panes has id, cwd, title, running.command, tab, key, self and opened_by_you; tiili close works only on panes with opened_by_you true",
+      "notes": "each pane in panes has id, cwd, title, running.command, tab, key, self, opened_by_you and shared; tiili close works only on panes with opened_by_you true",
       "recipe": "tiili list --json",
       "when": "you want to find a pane to reuse, read or close"
+    },
+    {
+      "name": "look",
+      "notes": "prints the pane's last 200 lines as plain text (without --lines, its screen); it works on your own pane, panes you opened and panes with shared true, and for any other fails with not_shared: then ask the user to right-click the pane and choose Share with Agents",
+      "recipe": "tiili read ID --lines 200",
+      "when": "you want to see what a pane shows: a server's log, a build, the user's shell"
+    },
+    {
+      "name": "type-into",
+      "notes": "types CMD into the pane and presses Enter, under the rule look has; then tiili read ID shows what it did, and tiili send ID -- $'\\x03' sends Ctrl+C",
+      "recipe": "tiili send ID --enter -- CMD",
+      "when": "a command should run in a pane you opened or the user shared, where the user watches it"
     }
   ],
   "protocol": 1,

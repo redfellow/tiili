@@ -9,6 +9,7 @@ import { attachCompositionInput } from "./compositionInput";
 import { createFindBar, type FindBar } from "./findBar";
 import { currentPlatform } from "./keymap";
 import { sizeReporter } from "./resize";
+import { paneText } from "./paneText";
 import { responsiveFont, zoomedSize } from "./responsive";
 import { SEARCH_LIMIT, searchDecorations } from "./search";
 import { fontFamilyList, SYMBOLS_FONT_FAMILY, type FontSettings, type Settings } from "./settings";
@@ -53,6 +54,11 @@ export interface PaneTerminal {
   serialize(): Promise<string>;
   /** The scrollback and normal screen to keep for the next launch: never a full-screen program's alternate screen. */
   scrollback(): Promise<string>;
+  /**
+   * `tiili read`: the screen as plain text, or with `lines` the last `lines` lines of scrollback and screen, once
+   * everything written to the terminal has landed.
+   */
+  text(lines?: number): Promise<string>;
   /** The shell session the terminal shows, while it runs. */
   session(): SessionId | undefined;
   /** Writes the session's `bytes` to the terminal and acknowledges them to the backend once drawn. */
@@ -427,6 +433,10 @@ export async function openTerminal(
     scrollback: async () => {
       await written(term);
       return serializer.serialize({ excludeAltBuffer: true });
+    },
+    text: async (lines) => {
+      await written(term);
+      return paneText(term.buffer.active, term.rows, lines);
     },
     session: () => (running ? session : undefined),
     output,
