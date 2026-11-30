@@ -10,6 +10,22 @@ use crate::pty::SessionId;
 /// Receives a session's output, chunk by chunk.
 pub type SinkTarget = Box<dyn FnMut(&[u8]) + Send>;
 
+/// The most output bytes one channel message carries. Tauri (2.12) evaluates a channel message whose JSON is under
+/// 8192 characters straight into the webview; a larger one is parked and fetched over the `ipc://` protocol, and when
+/// that fetch fails (seen on WebKitGTK as a restored window starts) the message is lost. The channel delivers in
+/// order, so it then holds back everything after the lost message and the pane shows no more output. A byte is at
+/// most four characters of JSON (`255,`), so this many stay under the limit with room for the brackets.
+pub const OUTPUT_PIECE: usize = 2000;
+
+/// A target handing `send` the output in pieces of at most [`OUTPUT_PIECE`] bytes, in order.
+pub fn in_pieces(mut send: impl FnMut(&[u8]) + Send + 'static) -> SinkTarget {
+    Box::new(move |data| {
+        for piece in data.chunks(OUTPUT_PIECE) {
+            send(piece);
+        }
+    })
+}
+
 /// A session's output sink: streams to its target, or buffers between [`detach`](Self::detach) and
 /// [`attach`](Self::attach), so nothing is lost or repeated while the pane changes windows.
 pub struct OutputSink {
@@ -196,6 +212,23 @@ mod tests {
     fn recorder(log: &Arc<Mutex<Vec<u8>>>) -> SinkTarget {
         let log = Arc::clone(log);
         Box::new(move |data| log.lock().unwrap().extend_from_slice(data))
+    }
+
+    #[test]
+    fn output_goes_in_order_in_pieces_each_under_the_direct_message_limit() {
+        // Every byte 255: the longest JSON a piece can be.
+        let data = vec![255u8; OUTPUT_PIECE * 3 + 7];
+        let pieces = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let log = Arc::clone(&pieces);
+        let mut target = in_pieces(move |piece| log.lock().unwrap().push(piece.to_vec()));
+        target(&data);
+        target(&[]);
+        let pieces = pieces.lock().unwrap();
+        let sizes: Vec<usize> = pieces.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [OUTPUT_PIECE, OUTPUT_PIECE, OUTPUT_PIECE, 7]);
+        assert_eq!(pieces.concat(), data);
+        let json = serde_json::to_string(&pieces[0]).unwrap();
+        assert!(json.len() < 8192, "{} characters", json.len());
     }
 
     enum Step {

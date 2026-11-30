@@ -1,4 +1,4 @@
-//! The local endpoint `tiili open`, `list`, `attention`, `close`, `minimize` and `restore` talk to (see [`crate::control`]): a Unix domain socket with 0600
+//! The local endpoint `tiili open`, `list`, `attention`, `close`, `minimize`, `restore`, `read`, `send` and `mcp` talk to (see [`crate::control`]): a Unix domain socket with 0600
 //! permissions in a 0700 folder on macOS and Linux, a named pipe only the current user and local clients can open on
 //! Windows. Each connection carries one request line and gets one reply line. What a request does is up to a
 //! [`Handler`], so the endpoint tests without the app.
@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::thread;
 
 use crate::control::{
-    done_reply, error_reply, listed_reply, opened_reply, parse_request, CliError, Op, PaneInfo,
-    Request,
+    done_reply, error_reply, listed_reply, opened_reply, parse_request_with, text_reply, CliError,
+    Op, PaneInfo, Request,
 };
 use crate::pty::SessionId;
 
@@ -61,6 +61,26 @@ pub trait Handler: Send + Sync + 'static {
         minimize: bool,
     ) -> Result<(), CliError>;
 
+    /// Pane `target`'s text, the screen or its last `lines` lines, when `caller` may read it: it is `caller`
+    /// itself, `caller` opened it, or the user shared it with agents. The error is the reply's (`not_shared`,
+    /// `no_such_pane` or `read_failed`).
+    fn read(
+        &self,
+        caller: SessionId,
+        target: SessionId,
+        lines: Option<u32>,
+    ) -> Result<String, CliError>;
+
+    /// Types `text` into pane `target`, then Enter with `enter`, under the rule [`Handler::read`] has. The error is
+    /// the reply's (`not_shared`, `no_such_pane` or `send_failed`).
+    fn send(
+        &self,
+        caller: SessionId,
+        target: SessionId,
+        text: &str,
+        enter: bool,
+    ) -> Result<(), CliError>;
+
     /// Every pane of every window, window by window, for the token-free `panes` request: what `list` reports,
     /// without what only the caller's own panes have (`self`, `opened_by_you`, `key`).
     fn panes(&self) -> Result<Vec<PaneInfo>, String>;
@@ -68,7 +88,12 @@ pub trait Handler: Send + Sync + 'static {
 
 /// The reply line (without its newline) to request `line`, checked against this run's `token`.
 pub fn respond(line: &str, token: &str, handler: &dyn Handler) -> String {
-    match parse_request(line.trim_end(), token) {
+    respond_with(line, token, "", handler)
+}
+
+/// [`respond`], also taking this run's `agent` token (see [`crate::control::parse_request_with`]).
+pub fn respond_with(line: &str, token: &str, agent: &str, handler: &dyn Handler) -> String {
+    match parse_request_with(line.trim_end(), token, agent) {
         Err(refusal) => error_reply(&refusal),
         Ok(Request {
             pane,
@@ -122,6 +147,22 @@ pub fn respond(line: &str, token: &str, handler: &dyn Handler) -> String {
             pane,
             op: Op::Restore { target },
         }) => done_or_error(handler.minimize(pane, target, false)),
+        Ok(Request {
+            pane,
+            op: Op::Read { target, lines },
+        }) => match handler.read(pane, target, lines) {
+            Ok(text) => text_reply(&text),
+            Err(error) => error_reply(&error),
+        },
+        Ok(Request {
+            pane,
+            op:
+                Op::Send {
+                    target,
+                    text,
+                    enter,
+                },
+        }) => done_or_error(handler.send(pane, target, &text, enter)),
     }
 }
 
@@ -133,19 +174,76 @@ fn done_or_error(result: Result<(), CliError>) -> String {
     }
 }
 
+/// The tokens a request may carry: the run's, set in every pane, and the agent token from the discovery file, which
+/// only reads and types into shared panes (see [`crate::control::parse_request_with`]). An empty token matches nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tokens {
+    pub pane: String,
+    pub agent: String,
+}
+
+impl From<String> for Tokens {
+    /// The run's token alone, with no agent token.
+    fn from(pane: String) -> Self {
+        Tokens {
+            pane,
+            agent: String::new(),
+        }
+    }
+}
+
+impl From<&str> for Tokens {
+    fn from(pane: &str) -> Self {
+        Tokens::from(pane.to_string())
+    }
+}
+
+/// What the discovery file says: where the running app listens and the agent token, for `tiili mcp` outside any pane.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Discovery {
+    pub protocol: u32,
+    pub pid: u32,
+    pub endpoint: String,
+    pub token: String,
+}
+
+/// The folder discovery files are kept in: the socket's folder on macOS and Linux, `%LOCALAPPDATA%\tiili\run` on
+/// Windows (the temporary folder without one). Each is private to the user.
+pub fn discovery_dir() -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        default_dir()
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|d| !d.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("tiili")
+            .join("run")
+    }
+}
+
+/// The discovery file of the app with process id `pid` in `dir`.
+pub fn discovery_path(dir: &std::path::Path, pid: u32) -> std::path::PathBuf {
+    dir.join(format!("agent-{pid}.json"))
+}
+
 /// Reads one request from `stream`, answers it and flushes the answer.
-fn serve(mut stream: impl Read + Write, token: &str, handler: &dyn Handler) -> io::Result<()> {
+fn serve(mut stream: impl Read + Write, tokens: &Tokens, handler: &dyn Handler) -> io::Result<()> {
     let mut line = String::new();
     BufReader::new((&mut stream).take(MAX_REQUEST)).read_line(&mut line)?;
-    let mut reply = respond(&line, token, handler);
+    let mut reply = respond_with(&line, &tokens.pane, &tokens.agent, handler);
     reply.push('\n');
     stream.write_all(reply.as_bytes())?;
     stream.flush()
 }
 
-/// A listening endpoint. Dropping it removes the socket file; connections in flight finish.
+/// A listening endpoint. Dropping it removes the socket file and the discovery file; connections in flight finish.
 pub struct ControlServer {
     endpoint: OsString,
+    discovery: Option<std::path::PathBuf>,
 }
 
 impl ControlServer {
@@ -153,25 +251,46 @@ impl ControlServer {
     pub fn endpoint(&self) -> &OsStr {
         &self.endpoint
     }
+
+    /// Writes the discovery file for agents outside any pane into `dir`, private to the user: where this endpoint
+    /// is and `agent`, the agent token. It is removed when the server drops.
+    pub fn advertise(&mut self, dir: &std::path::Path, agent: &str) -> io::Result<()> {
+        #[cfg(unix)]
+        private_dir(dir)?;
+        let path = discovery_path(dir, std::process::id());
+        let discovery = Discovery {
+            protocol: crate::control::PROTOCOL,
+            pid: std::process::id(),
+            endpoint: self.endpoint.to_string_lossy().into_owned(),
+            token: agent.to_string(),
+        };
+        let json = serde_json::to_vec(&discovery).map_err(io::Error::other)?;
+        crate::session::write_private(&path, &json)?;
+        self.discovery = Some(path);
+        Ok(())
+    }
 }
 
-#[cfg(unix)]
 impl Drop for ControlServer {
     fn drop(&mut self) {
+        if let Some(path) = &self.discovery {
+            let _ = std::fs::remove_file(path);
+        }
+        #[cfg(unix)]
         let _ = std::fs::remove_file(&self.endpoint);
     }
 }
 
 /// Starts the endpoint where this platform keeps it: on macOS and Linux a socket in [`default_dir`], on Windows a
 /// pipe named after the user and this process.
-pub fn start(token: String, handler: Arc<dyn Handler>) -> io::Result<ControlServer> {
+pub fn start(tokens: Tokens, handler: Arc<dyn Handler>) -> io::Result<ControlServer> {
     #[cfg(unix)]
     {
-        bind(&default_dir(), token, handler)
+        bind(&default_dir(), tokens, handler)
     }
     #[cfg(windows)]
     {
-        bind_pipe(&pipe_name(), token, handler)
+        bind_pipe(&pipe_name(), tokens, handler)
     }
 }
 
@@ -214,7 +333,7 @@ fn private_dir(dir: &std::path::Path) -> io::Result<()> {
 #[cfg(unix)]
 pub fn bind(
     dir: &std::path::Path,
-    token: String,
+    tokens: Tokens,
     handler: Arc<dyn Handler>,
 ) -> io::Result<ControlServer> {
     use std::os::unix::fs::PermissionsExt;
@@ -230,7 +349,7 @@ pub fn bind(
     }
     let listener = UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    let token: Arc<str> = token.into();
+    let tokens: Arc<Tokens> = Arc::new(tokens);
     thread::Builder::new()
         .name("control-accept".into())
         .spawn(move || {
@@ -240,18 +359,19 @@ pub fn bind(
                     thread::sleep(Duration::from_millis(100));
                     continue;
                 };
-                let (token, handler) = (Arc::clone(&token), Arc::clone(&handler));
+                let (tokens, handler) = (Arc::clone(&tokens), Arc::clone(&handler));
                 let _ = thread::Builder::new()
                     .name("control-connection".into())
                     .spawn(move || {
                         // A client that never finishes its request does not hold the thread for ever.
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                        let _ = serve(stream, &token, handler.as_ref());
+                        let _ = serve(stream, &tokens, handler.as_ref());
                     });
             }
         })?;
     Ok(ControlServer {
         endpoint: path.into_os_string(),
+        discovery: None,
     })
 }
 
@@ -355,7 +475,7 @@ impl UserOnly {
 #[cfg(windows)]
 pub fn bind_pipe(
     name: &str,
-    token: String,
+    tokens: Tokens,
     handler: Arc<dyn Handler>,
 ) -> io::Result<ControlServer> {
     use std::os::windows::ffi::OsStrExt;
@@ -409,7 +529,7 @@ pub fn bind_pipe(
         Ok(unsafe { std::fs::File::from_raw_handle(handle) })
     };
     let mut pipe = create(true)?;
-    let token: Arc<str> = token.into();
+    let tokens: Arc<Tokens> = Arc::new(tokens);
     thread::Builder::new()
         .name("control-accept".into())
         .spawn(move || loop {
@@ -426,12 +546,12 @@ pub fn bind_pipe(
             if !connected {
                 continue;
             }
-            let (token, handler) = (Arc::clone(&token), Arc::clone(&handler));
+            let (tokens, handler) = (Arc::clone(&tokens), Arc::clone(&handler));
             let _ = thread::Builder::new()
                 .name("control-connection".into())
                 .spawn(move || {
                     let mut stream = stream;
-                    if serve(&mut stream, &token, handler.as_ref()).is_ok() {
+                    if serve(&mut stream, &tokens, handler.as_ref()).is_ok() {
                         // Waits until the client has read the reply before the instance closes.
                         let _ = stream.sync_all();
                     }
@@ -439,5 +559,6 @@ pub fn bind_pipe(
         })?;
     Ok(ControlServer {
         endpoint: name.into(),
+        discovery: None,
     })
 }

@@ -2,7 +2,10 @@
 //! pane through `pane-open-request` and waits for its `pane_open_done`; a close asks the pane's window through
 //! `pane-close-request` and waits for its `pane_close_done`; a minimize or restore asks the pane's window through
 //! `pane-minimize-request` and waits for its `pane_minimize_done`; an attention request goes to the caller's window as
-//! `pane-attention-request`, which marks it as an escape-code signal would. A list is answered from the window's
+//! `pane-attention-request`, which marks it as an escape-code signal would. A read asks the pane's window through
+//! `pane-read-request` and waits for its `pane_read_done`; a send writes to the pane's shell directly. Both reach only
+//! the caller's own pane, panes it opened and panes the user shared with agents from the pane menu (`pane_share_set`,
+//! announced to every window as `pane-shares-changed`). A list is answered from the window's
 //! sessions and their latest reports, in the grid order the window reports through `pane_order_set`, with the panes
 //! it reports minimized marked so. Which pane
 //! opened which, and with what key, lives in [`PaneOwners`]. Setup starts the endpoint, tells every pane about it and
@@ -45,7 +48,18 @@ const LAST_VISIBLE_PANE: &str = "last_visible_pane";
 /// Event sent to the caller's window for `tiili attention`; its payload is a [`PaneAttentionRequest`].
 pub const PANE_ATTENTION_REQUEST_EVENT: &str = "pane-attention-request";
 
-/// How long an open, a close, a minimize or a restore waits for the window to answer.
+/// Event sent to a pane's window to read its text for `tiili read`; its payload is a [`PaneReadRequest`], and the
+/// window answers with `pane_read_done`.
+pub const PANE_READ_REQUEST_EVENT: &str = "pane-read-request";
+
+/// Event sent to every window when the user shares a pane with agents or stops; its payload is a [`PaneShares`].
+pub const PANE_SHARES_EVENT: &str = "pane-shares-changed";
+
+/// How long after typed text `tiili send --enter` presses Enter. A program that reads input in chunks, such as a
+/// coding agent's prompt, takes text and Enter that arrive together for a paste ending in a new line, not a submit.
+const ENTER_DELAY: Duration = Duration::from_millis(80);
+
+/// How long an open, a close, a minimize, a restore or a read waits for the window to answer.
 const OPEN_WAIT: Duration = Duration::from_secs(10);
 
 /// A pane `tiili open` asks a window for.
@@ -89,17 +103,46 @@ struct PaneAttentionRequest {
     clear: bool,
 }
 
-type OpenResult = Result<SessionId, String>;
-
-/// Opens, closes, minimizes and restores waiting for their window's answer, by request id.
-#[derive(Default)]
-pub struct PendingOpens {
-    next: AtomicU64,
-    waiting: Mutex<HashMap<u64, mpsc::Sender<OpenResult>>>,
+/// `tiili read` of pane `session`: its screen, or its last `lines` lines of scrollback and screen.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PaneReadRequest {
+    request_id: u64,
+    session: SessionId,
+    lines: Option<u32>,
 }
 
-impl PendingOpens {
-    fn add(&self) -> (u64, mpsc::Receiver<OpenResult>) {
+/// The panes the user has shared with agents, app-wide.
+#[derive(Clone, Serialize)]
+pub struct PaneShares {
+    sessions: Vec<SessionId>,
+}
+
+type OpenResult = Result<SessionId, String>;
+
+/// Requests waiting for their window's answer, by request id.
+pub struct Pending<T> {
+    next: AtomicU64,
+    waiting: Mutex<HashMap<u64, mpsc::Sender<Result<T, String>>>>,
+}
+
+impl<T> Default for Pending<T> {
+    fn default() -> Self {
+        Self {
+            next: AtomicU64::new(0),
+            waiting: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+/// Opens, closes, minimizes and restores waiting for their window's answer.
+pub type PendingOpens = Pending<SessionId>;
+
+/// Reads waiting for their window's answer.
+pub type PendingReads = Pending<String>;
+
+impl<T> Pending<T> {
+    fn add(&self) -> (u64, mpsc::Receiver<Result<T, String>>) {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let (tx, rx) = mpsc::channel();
         if let Ok(mut waiting) = self.waiting.lock() {
@@ -108,7 +151,7 @@ impl PendingOpens {
         (id, rx)
     }
 
-    fn finish(&self, id: u64, result: OpenResult) {
+    fn finish(&self, id: u64, result: Result<T, String>) {
         let tx = self.waiting.lock().ok().and_then(|mut w| w.remove(&id));
         if let Some(tx) = tx {
             let _ = tx.send(result);
@@ -122,7 +165,7 @@ impl PendingOpens {
         label: &str,
         event: &str,
         payload: impl FnOnce(u64) -> P,
-    ) -> OpenResult {
+    ) -> Result<T, String> {
         let (request_id, answer) = self.add();
         if let Err(e) = app.emit_to(label, event, payload(request_id)) {
             self.finish(request_id, Err(String::new()));
@@ -177,6 +220,8 @@ struct OwnersState {
     owners: HashMap<SessionId, Owner>,
     /// The (owner, key) pairs an open is running for right now.
     pending: HashSet<(SessionId, String)>,
+    /// The panes the user shared with agents: any pane may read them and type into them.
+    shared: HashSet<SessionId>,
 }
 
 /// Which pane opened which with `tiili open`, and with what key, for as long as both live. Kept only in memory: a
@@ -291,6 +336,51 @@ impl PaneOwners {
         }
     }
 
+    /// Whether `caller` may read or type into `target`: it must be `live`, and be `caller` itself, opened by `caller`
+    /// or shared with agents.
+    fn check_access(
+        &self,
+        caller: SessionId,
+        target: SessionId,
+        live: impl Fn(SessionId) -> bool,
+    ) -> Result<(), CliError> {
+        if !live(target) {
+            return Err(CliError::NoSuchPane(format!("no open pane {target}")));
+        }
+        let state = self.lock();
+        let opened = state.owners.get(&target).is_some_and(|o| o.by == caller);
+        if target == caller || opened || state.shared.contains(&target) {
+            Ok(())
+        } else {
+            Err(CliError::NotShared(format!(
+                "pane {target} is not shared with agents"
+            )))
+        }
+    }
+
+    /// Shares pane `id` with agents, or stops; returns every shared pane, in id order.
+    fn set_shared(&self, id: SessionId, shared: bool) -> Vec<SessionId> {
+        let mut state = self.lock();
+        if shared {
+            state.shared.insert(id);
+        } else {
+            state.shared.remove(&id);
+        }
+        drop(state);
+        self.shared()
+    }
+
+    /// Every pane shared with agents, in id order.
+    fn shared(&self) -> Vec<SessionId> {
+        let mut ids: Vec<SessionId> = self.lock().shared.iter().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn is_shared(&self, id: SessionId) -> bool {
+        self.lock().shared.contains(&id)
+    }
+
     /// The pane that opened `id` and the key it gave.
     fn get(&self, id: SessionId) -> Option<(SessionId, Option<String>)> {
         self.lock().owners.get(&id).map(|o| (o.by, o.key.clone()))
@@ -298,9 +388,9 @@ impl PaneOwners {
 
     /// Pane `id` has ended: it owns nothing and is owned by no one, and its key is free.
     pub fn forget(&self, id: SessionId) {
-        self.lock()
-            .owners
-            .retain(|pane, o| *pane != id && o.by != id);
+        let mut state = self.lock();
+        state.owners.retain(|pane, o| *pane != id && o.by != id);
+        state.shared.remove(&id);
     }
 }
 
@@ -397,6 +487,31 @@ pub fn pane_minimize_done(
 ) {
     // Like a close, a minimize answers with no pane.
     pending.finish(request_id, error.map_or(Ok(0), Err));
+}
+
+/// The window answers a `pane-read-request`: `text` is the pane's text, else `error` says why it could not read it.
+#[tauri::command]
+pub fn pane_read_done(
+    pending: State<'_, PendingReads>,
+    request_id: u64,
+    text: Option<String>,
+    error: Option<String>,
+) {
+    let result = text.ok_or_else(|| error.unwrap_or_else(|| "the pane has no text".to_string()));
+    pending.finish(request_id, result);
+}
+
+/// The user shares pane `id` with agents from its menu, or stops: every window hears the new set.
+#[tauri::command]
+pub fn pane_share_set(app: AppHandle, owners: State<'_, PaneOwners>, id: SessionId, shared: bool) {
+    let sessions = owners.set_shared(id, shared);
+    let _ = app.emit(PANE_SHARES_EVENT, PaneShares { sessions });
+}
+
+/// The panes shared with agents, for a window that has just opened.
+#[tauri::command]
+pub fn pane_shares_list(owners: State<'_, PaneOwners>) -> Vec<SessionId> {
+    owners.shared()
 }
 
 /// The error a minimize or restore of pane `id` gives when its window answers `error`.
@@ -545,6 +660,54 @@ impl Handler for AppHandler {
             .map(|_| ())
             .map_err(|e| minimize_error(target, e))
     }
+
+    fn read(
+        &self,
+        caller: SessionId,
+        target: SessionId,
+        lines: Option<u32>,
+    ) -> Result<String, CliError> {
+        self.0
+            .state::<PaneOwners>()
+            .check_access(caller, target, |id| self.live(id))?;
+        let label = self.window_of(target).map_err(CliError::NoSuchPane)?;
+        self.0
+            .state::<PendingReads>()
+            .ask(&self.0, &label, PANE_READ_REQUEST_EVENT, |request_id| {
+                PaneReadRequest {
+                    request_id,
+                    session: target,
+                    lines,
+                }
+            })
+            .map_err(CliError::ReadFailed)
+    }
+
+    fn send(
+        &self,
+        caller: SessionId,
+        target: SessionId,
+        text: &str,
+        enter: bool,
+    ) -> Result<(), CliError> {
+        self.0
+            .state::<PaneOwners>()
+            .check_access(caller, target, |id| self.live(id))?;
+        let registry = self.0.state::<SessionRegistry>();
+        let failed = |e: std::io::Error| {
+            CliError::SendFailed(format!("could not type into pane {target}: {e}"))
+        };
+        if !text.is_empty() {
+            registry.write(target, text.as_bytes()).map_err(failed)?;
+            if enter {
+                std::thread::sleep(ENTER_DELAY);
+            }
+        }
+        if enter {
+            registry.write(target, b"\r").map_err(failed)?;
+        }
+        Ok(())
+    }
 }
 
 impl AppHandler {
@@ -575,6 +738,7 @@ impl AppHandler {
                     tab: tab_of(&tabs, id),
                     owner: owners.get(id),
                     minimized: minimized.contains(&id),
+                    shared: owners.is_shared(id),
                 })
             })
             .collect()
@@ -598,6 +762,8 @@ struct PaneFacts<'a> {
     owner: Option<(SessionId, Option<String>)>,
     /// Whether its window reports it minimized.
     minimized: bool,
+    /// Whether the user shared it with agents.
+    shared: bool,
 }
 
 /// One pane as `tiili list` reports it. A pane `tiili open` started runs its command line, quoted, while its shell
@@ -614,6 +780,7 @@ fn pane_record(facts: PaneFacts) -> PaneInfo {
         tab,
         owner,
         minimized,
+        shared,
     } = facts;
     let command = running.command.or_else(|| {
         open.filter(|o| !o.argv.is_empty())
@@ -655,6 +822,7 @@ fn pane_record(facts: PaneFacts) -> PaneInfo {
         // A key is the opener's own handle on its pane: only a token holder sees it.
         key: owner.filter(|_| caller.is_some()).and_then(|(_, key)| key),
         minimized,
+        shared,
     }
 }
 
@@ -736,14 +904,25 @@ pub fn start(app: &AppHandle) {
             return;
         }
     };
-    let server =
-        match crate::control_server::start(token.clone(), Arc::new(AppHandler(app.clone()))) {
-            Ok(server) => server,
-            Err(e) => {
-                eprintln!("tiili: no control channel: {e}");
-                return;
-            }
-        };
+    // A second token for agents outside any pane, which only reads and types into shared panes.
+    let agent = crate::control::new_token().unwrap_or_default();
+    let tokens = crate::control_server::Tokens {
+        pane: token.clone(),
+        agent: agent.clone(),
+    };
+    let mut server = match crate::control_server::start(tokens, Arc::new(AppHandler(app.clone()))) {
+        Ok(server) => server,
+        Err(e) => {
+            eprintln!("tiili: no control channel: {e}");
+            return;
+        }
+    };
+    if !agent.is_empty() {
+        let dir = crate::control_server::discovery_dir();
+        if let Err(e) = server.advertise(&dir, &agent) {
+            eprintln!("tiili: agents outside tiili cannot find it: {e}");
+        }
+    }
     let bin_dir = app
         .path()
         .app_data_dir()
@@ -1052,6 +1231,7 @@ mod tests {
                 tab: Some(2),
                 owner: owner.map(|(by, key)| (by, key.map(Into::into))),
                 minimized: false,
+                shared: false,
             });
             assert_eq!(record.opened_by_you, *mine, "{owner:?}");
             assert_eq!(record.key.as_deref(), *key, "{owner:?}");
@@ -1074,6 +1254,7 @@ mod tests {
             tab: Some(1),
             owner: Some((3, Some("dev".into()))),
             minimized: true,
+            shared: false,
         });
         assert!(!record.is_self && !record.opened_by_you);
         assert_eq!(record.key, None);
@@ -1262,6 +1443,7 @@ mod tests {
                 tab: None,
                 owner: None,
                 minimized: false,
+                shared: false,
             });
             assert_eq!(record, expected, "{name}");
         }

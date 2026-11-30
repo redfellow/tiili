@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { message } from "@tauri-apps/plugin-dialog";
 import type { AttentionMark } from "./attention";
-import type { Backend, BusyEverywhere, MenuItem, MovePayload, RunningCommand, UnsavedChoice } from "./backend";
+import type { Backend, BusyEverywhere, MenuItem, MovePayload, RunningCommand, SessionId, UnsavedChoice } from "./backend";
 import { noteListeners, type NotesChanged } from "./heynoteStore";
 import type { IntegrationOutcome, IntegrationStatus } from "./integrations";
 import { currentPlatform, type Platform } from "./keymap";
@@ -164,6 +164,14 @@ export function tauriBackend(): Backend {
       closed: (requestId, error) => invoke("pane_close_done", { requestId, error: error ?? null }),
       minimized: (requestId, error) => invoke("pane_minimize_done", { requestId, error: error ?? null }),
       setOrder: (tabs, minimized) => invoke("pane_order_set", { tabs, minimized }),
+      read: (requestId, result) =>
+        invoke("pane_read_done", {
+          requestId,
+          text: "text" in result ? result.text : null,
+          error: "error" in result ? result.error : null,
+        }),
+      share: (id, shared) => invoke("pane_share_set", { id, shared }),
+      shares: () => invoke<SessionId[]>("pane_shares_list"),
     },
     session: {
       load: async () => (await invoke<Restored | null>("session_load")) ?? undefined,
