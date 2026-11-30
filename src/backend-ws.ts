@@ -175,6 +175,7 @@ export function wsBackend(overrides: Partial<WsOptions> = {}): Backend {
     onAppEvent: async () => undefined,
     // The dev bridge always starts its default shell, whose name the page does not know.
     installedShells: async () => ({ default: "", shells: [] }),
+    checkShell: async () => null,
     loadSettings: async () => null,
     saveSettings: async () => undefined,
     // No native message box with a Save button here: OK discards, Cancel keeps editing.

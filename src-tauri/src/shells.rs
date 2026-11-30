@@ -84,6 +84,20 @@ fn installed_windows() -> Vec<String> {
     shells
 }
 
+/// Why a shell path typed in Settings cannot start a pane, for the message under its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShellProblem {
+    /// macOS and Linux: not a full path (one starting with `/` or `~/`).
+    NotAbsolute,
+    /// Nothing is there: on Windows, neither at that path (with or without `.exe`) nor, for a bare name, on `PATH`.
+    Missing,
+    /// The path names a folder.
+    Folder,
+    /// A file this user may not run.
+    NotExecutable,
+}
+
 /// Whether `path` is a file this user may run.
 fn is_executable(path: &Path) -> bool {
     #[cfg(unix)]
@@ -101,12 +115,84 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-/// The shell to start for the choice saved in Settings: the chosen path when it is a file this user may run, else
-/// `None`, the system default (an empty or absent choice included).
+/// The shell program a path typed in Settings names, or why it cannot start a pane. The path is trimmed first. On
+/// macOS and Linux it must be a full path (`~/` counts, from the home folder) to a file this user may run. On Windows,
+/// quotes round it (as Explorer's Copy as path adds) are dropped, `.exe` is tried after a name without an extension,
+/// and a bare name such as `pwsh` is looked up on `PATH`.
+pub fn check(chosen: &str) -> Result<PathBuf, ShellProblem> {
+    let chosen = chosen.trim();
+    if cfg!(windows) {
+        check_windows(chosen, std::env::var_os("PATH").as_deref())
+    } else {
+        check_unix(chosen, std::env::var_os("HOME").as_deref().map(Path::new))
+    }
+}
+
+fn check_unix(chosen: &str, home: Option<&Path>) -> Result<PathBuf, ShellProblem> {
+    let path = match (chosen.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(chosen),
+    };
+    if !path.is_absolute() {
+        return Err(ShellProblem::NotAbsolute);
+    }
+    if path.is_dir() {
+        return Err(ShellProblem::Folder);
+    }
+    if !path.exists() {
+        return Err(ShellProblem::Missing);
+    }
+    if !is_executable(&path) {
+        return Err(ShellProblem::NotExecutable);
+    }
+    Ok(path)
+}
+
+/// Like [`check`] on Windows, with `path_var` as `PATH`: written for any platform, so it can be tested anywhere.
+fn check_windows(
+    chosen: &str,
+    path_var: Option<&std::ffi::OsStr>,
+) -> Result<PathBuf, ShellProblem> {
+    let chosen = chosen
+        .strip_prefix('"')
+        .and_then(|c| c.strip_suffix('"'))
+        .unwrap_or(chosen)
+        .trim();
+    let name = chosen.rsplit(['\\', '/']).next().unwrap_or_default();
+    let with_exe = |path: PathBuf| {
+        let exe = (!name.contains('.')).then(|| {
+            let mut exe = path.clone().into_os_string();
+            exe.push(".exe");
+            PathBuf::from(exe)
+        });
+        std::iter::once(path).chain(exe)
+    };
+    let bare = !chosen.contains(['\\', '/', ':']);
+    let candidates: Vec<PathBuf> = if bare {
+        path_var
+            .map(|var| {
+                std::env::split_paths(var)
+                    .flat_map(|dir| with_exe(dir.join(name)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        with_exe(PathBuf::from(chosen)).collect()
+    };
+    if let Some(found) = candidates.iter().find(|path| path.is_file()) {
+        return Ok(found.clone());
+    }
+    if !bare && Path::new(chosen).is_dir() {
+        return Err(ShellProblem::Folder);
+    }
+    Err(ShellProblem::Missing)
+}
+
+/// The shell to start for the choice saved in Settings: the program [`check`] finds for it, else `None`, the system
+/// default (an empty or absent choice included).
 pub fn resolve(chosen: Option<&str>) -> Option<PathBuf> {
     let chosen = chosen.map(str::trim).filter(|c| !c.is_empty())?;
-    let path = PathBuf::from(chosen);
-    is_executable(&path).then_some(path)
+    check(chosen).ok()
 }
 
 /// The path of the system default shell: `$SHELL` when it can be run, else the user's login shell (`/bin/sh` when
@@ -213,8 +299,75 @@ mod tests {
         for (chosen, expected) in cases {
             assert_eq!(resolve(chosen), expected, "{chosen:?}");
         }
+        assert_eq!(check(&missing), Err(ShellProblem::Missing));
+        assert_eq!(check(&folder), Err(ShellProblem::Folder));
+        if cfg!(unix) {
+            assert_eq!(check(&plain_text), Err(ShellProblem::NotExecutable));
+            assert_eq!(check("bin/fish"), Err(ShellProblem::NotAbsolute));
+            assert_eq!(check("fish"), Err(ShellProblem::NotAbsolute));
+        }
         assert_eq!(shell_path(Some(&missing)), system_default());
         assert_eq!(shell_path(Some(&runnable_text)), runnable_text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn home_relative_path_resolves_from_the_home_folder() {
+        let home = std::env::temp_dir().join(format!("tiili-shells-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bin")).expect("home folder");
+        let fish = home.join("bin").join("fish");
+        std::fs::write(&fish, "#!/bin/sh\n").expect("shell written");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fish, std::fs::Permissions::from_mode(0o755))
+                .expect("shell runs");
+        }
+        if cfg!(unix) {
+            assert_eq!(check_unix("~/bin/fish", Some(&home)), Ok(fish.clone()));
+            assert_eq!(
+                check_unix("~/bin/nu", Some(&home)),
+                Err(ShellProblem::Missing)
+            );
+            assert_eq!(
+                check_unix("~/bin/fish", None),
+                Err(ShellProblem::NotAbsolute)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn windows_shell_found_with_exe_and_on_path() {
+        let dir = std::env::temp_dir().join(format!("tiili-shells-win-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ps")).expect("temp folder");
+        let pwsh = dir.join("ps").join("pwsh.exe");
+        std::fs::write(&pwsh, "").expect("program written");
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).expect("empty folder");
+        let path_var = std::env::join_paths([empty.clone(), dir.join("ps")]).expect("PATH");
+        let path_var = Some(path_var.as_os_str());
+        let full = pwsh.to_string_lossy().into_owned();
+        let without_exe = dir.join("ps").join("pwsh").to_string_lossy().into_owned();
+        let quoted = format!("\"{full}\"");
+        let folder = dir.join("ps").to_string_lossy().into_owned();
+        let missing = dir.join("ps").join("nu.exe").to_string_lossy().into_owned();
+        let cases: [(&str, Result<PathBuf, ShellProblem>); 8] = [
+            (&full, Ok(pwsh.clone())),
+            (&without_exe, Ok(pwsh.clone())),
+            (&quoted, Ok(pwsh.clone())),
+            ("pwsh", Ok(pwsh.clone())),
+            ("pwsh.exe", Ok(pwsh.clone())),
+            ("nu", Err(ShellProblem::Missing)),
+            (&folder, Err(ShellProblem::Folder)),
+            (&missing, Err(ShellProblem::Missing)),
+        ];
+        for (chosen, expected) in cases {
+            assert_eq!(check_windows(chosen, path_var), expected, "{chosen:?}");
+        }
+        assert_eq!(check_windows("pwsh", None), Err(ShellProblem::Missing));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

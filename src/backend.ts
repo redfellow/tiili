@@ -5,6 +5,7 @@ import type { ResolvedPath } from "./links";
 import type { PaneCommand, PaneCwd } from "./paneChip";
 import type { Restored, TabState } from "./session";
 import type { AppIcon, PromptId, Settings } from "./settings";
+import type { ChordSpec } from "./shortcuts";
 import type { WindowEntry } from "./windowMenu";
 
 /** Identifies one shell session of a backend. */
@@ -73,9 +74,12 @@ export interface PaneControl {
   setOrder(tabs: SessionId[][], minimized: SessionId[]): Promise<void>;
 }
 
-/** An item of the right-click menu: a labelled action, a separator line, or a labelled submenu of more items. */
+/**
+ * An item of the right-click menu: a labelled action, shown with `accelerator`, its shortcut, when it has one; a
+ * separator line; or a labelled submenu of more items.
+ */
 export type MenuItem =
-  | { label: string; action: () => void }
+  | { label: string; action: () => void; accelerator?: ChordSpec }
   | { separator: true }
   | { label: string; items: MenuItem[] };
 
@@ -107,6 +111,12 @@ export interface TabMovePayload {
 
 /** The Shell menu's tab items, which the "pane" event names: New Tab, Next and Previous Tab, Move Pane to Next or Previous Tab. */
 export type TabMenuId = "tabNew" | "tabNext" | "tabPrevious" | "tabMoveNext" | "tabMovePrevious";
+/** The macOS Shell menu's focus items. */
+export type FocusMenuId = "focusLeft" | "focusRight" | "focusUp" | "focusDown" | "focusNext" | "focusPrevious";
+/** The macOS Shell menu's Move Pane ▸ items and the View menu's Reset Layout. */
+export type LayoutMenuId = "moveLeft" | "moveRight" | "moveUp" | "moveDown" | "resetLayout";
+/** The macOS View menu's text size items. */
+export type ZoomMenuId = "zoomIn" | "zoomOut" | "zoomReset";
 
 /** Moving panes between windows, where the backend has more than one window. */
 export interface PaneMoves {
@@ -161,6 +171,27 @@ export interface SessionSaving {
   running(id: SessionId): Promise<RunningCommand>;
 }
 
+/** What runs app-wide, for quitting: how many sessions are open and what keeps each busy one busy. */
+export interface BusyEverywhere {
+  open: number;
+  busy: string[];
+}
+
+/**
+ * Asking before closing while programs run, where the backend knows what runs in a session (the Tauri app). A
+ * window's own close and quitting the app wait for this window's answer once it {@link CloseGuarding.listen}s.
+ */
+export interface CloseGuarding {
+  /** What keeps each of sessions `ids` busy, in order: its command line or program's name; null at its shell. */
+  busy(ids: SessionId[]): Promise<(string | null)[]>;
+  /** What keeps every window's busy sessions busy, for quitting. */
+  busyEverywhere(): Promise<BusyEverywhere>;
+  /** From now on this window's close and quitting the app wait for the answer to a `close-confirm` event. */
+  listen(): Promise<void>;
+  /** Answers a `close-confirm` event: this window may close, or the app may quit. */
+  confirmed(kind: "window" | "app"): Promise<void>;
+}
+
 /** The answer to closing settings with unsaved changes: save and close, discard and close, or keep them open. */
 export type UnsavedChoice = "save" | "discard" | "keep";
 
@@ -178,20 +209,35 @@ export interface SettingsWindows {
 }
 
 /**
- * Events the app sends this window: native menu items (when this window is focused), the app menu's Settings…, a
+ * Events the app sends this window: native menu items (when this window is focused), the app menu's Settings… and the
+ * Help menu's Keyboard Shortcuts, a
  * shell's working directory report and what runs in a pane (for this window's shells), settings another window
  * saved, the ask to focus this window's Heynote pane, the Move to Window ▸ choice (the target window's label), a
  * pane arriving from another window, settings this window's settings window previews and that window having closed,
  * the panes that need the user (every window hears these), the ask to focus one of this window's marked panes and
- * `tiili open` asking this window for a pane, and the app ending, which asks this window to save itself.
+ * `tiili open` asking this window for a pane, the app ending, which asks this window to save itself, and closing this
+ * window or quitting, which asks this window whether it may.
  */
 export interface AppEvents {
   clipboard: "copy" | "paste" | "selectAll" | "find" | "findNext" | "findPrevious";
-  pane: "new" | "close" | "moveToNewWindow" | "zen" | TabMenuId;
+  pane:
+    | "new"
+    | "close"
+    | "moveToNewWindow"
+    | "zen"
+    | "minimize"
+    | "restoreMinimized"
+    | "attentionNext"
+    | "heynote"
+    | TabMenuId
+    | FocusMenuId
+    | LayoutMenuId
+    | ZoomMenuId;
   "new-window": undefined;
   "move-to-window": string;
   "pane-arrive": { token: string };
   "open-settings": undefined;
+  "open-shortcuts": undefined;
   "pane-cwd": PaneCwd;
   "pane-command": PaneCommand;
   "settings-changed": unknown;
@@ -204,6 +250,7 @@ export interface AppEvents {
   "pane-minimize-request": PaneMinimizeRequest;
   "pane-attention-request": PaneAttentionRequest;
   "session-flush": undefined;
+  "close-confirm": "window" | "app";
 }
 
 /** The system default shell's program name and the installed shells' paths, for the Settings Shell menu. */
@@ -211,6 +258,12 @@ export interface InstalledShells {
   default: string;
   shells: string[];
 }
+
+/**
+ * Why a shell path typed in Settings cannot start a pane: not a full path (macOS and Linux), nothing there (on
+ * Windows, not even with `.exe` or on `PATH`), a folder, or a file this user may not run.
+ */
+export type ShellProblem = "notAbsolute" | "missing" | "folder" | "notExecutable";
 
 /**
  * Everything the frontend asks of the outside world: shells, the clipboard, menus, settings and the window.
@@ -241,6 +294,8 @@ export interface Backend {
    * the paths of the shells installed on this machine; the dev server offers its default only.
    */
   installedShells(): Promise<InstalledShells>;
+  /** Why `path` could not start a pane, or null when it can; the dev server, which starts its default, finds none. */
+  checkShell(path: string): Promise<ShellProblem | null>;
   /**
    * Makes `prompt` the current choice for new shells and the open local zsh, bash and PowerShell shells, where their
    * own config leaves the default prompt; does nothing where shells only take the prompt they start with.
@@ -314,6 +369,8 @@ export interface Backend {
   readonly paneControl?: PaneControl;
   /** Saving the window for the next launch; absent where nothing is kept (the dev server). */
   readonly session?: SessionSaving;
+  /** Asking before closing while programs run; absent where nothing knows what runs (the dev server). */
+  readonly closing?: CloseGuarding;
   /** Turning agent integrations on and off; absent where nothing can install them (the dev server). */
   readonly integrations?: Integrations;
 }

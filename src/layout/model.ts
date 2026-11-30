@@ -171,6 +171,57 @@ export function boxes(state: LayoutState): Map<PaneId, Box> {
   return result;
 }
 
+/** How far `box` lies past `from`'s `dir` side, negative when it does not lie wholly beyond it. */
+function gapBeyond(from: Box, box: Box, dir: Direction): number {
+  if (dir === "left") return from.x - (box.x + box.w);
+  if (dir === "right") return box.x - (from.x + from.w);
+  if (dir === "up") return from.y - (box.y + box.h);
+  return box.y - (from.y + from.h);
+}
+
+/** How much `a` and `b` share across `dir`: their rows' overlap for left and right, their columns' for up and down. */
+function overlapAcross(a: Box, b: Box, dir: Direction): number {
+  return dir === "left" || dir === "right"
+    ? Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+    : Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+}
+
+/**
+ * The pane the focus goes to from `id` towards `dir`, by where the panes sit on screen: of the panes wholly on that
+ * side, the ones sharing rows (or columns) with it come first, then the closest on that side, then the nearest by
+ * centre, then the first in grid order. Undefined at the edge of the grid. Unlike {@link neighbour}, which picks the
+ * place a pane moves to, this follows the boxes, so a short last row's wider panes are reached from the one above them.
+ */
+export function focusNeighbour(state: LayoutState, id: PaneId, dir: Direction): PaneId | undefined {
+  const all = boxes(state);
+  const from = all.get(id);
+  if (!from) return undefined;
+  const centre = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
+  const here = centre(from);
+  let best: { id: PaneId; score: number[] } | undefined;
+  for (const [other, box] of all) {
+    if (other === id) continue;
+    const gap = gapBeyond(from, box, dir);
+    if (gap < -EPSILON) continue;
+    const there = centre(box);
+    const score = [
+      overlapAcross(from, box, dir) > EPSILON ? 0 : 1,
+      Math.max(0, gap),
+      Math.hypot(there.x - here.x, there.y - here.y),
+    ];
+    if (!best || better(score, best.score)) best = { id: other, score };
+  }
+  return best?.id;
+}
+
+/** Whether `a` comes before `b`, comparing entry by entry; near-equal entries count as equal. */
+function better(a: number[], b: number[]): boolean {
+  for (let i = 0; i < a.length; i++) {
+    if (Math.abs(a[i] - b[i]) > EPSILON) return a[i] < b[i];
+  }
+  return false;
+}
+
 /** The panes whose size differs between `before` and `after`: the ones whose terminal needs a new size. */
 export function changedPanes(before: LayoutState, after: LayoutState): PaneId[] {
   const was = boxes(before);

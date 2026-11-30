@@ -27,12 +27,12 @@ https://github.com/user-attachments/assets/63479795-6228-4b6f-8b87-84d58127d348
 tiili is a terminal that tiles itself. Open a shell and it fills the window; open more and they settle into a grid
 on their own. Every pane is a real TTY running your own shell, tinted by the git repository it sits in, so a window
 full of shells (servers, logs, editors, a coding agent or ten) stays readable at a glance. *Tiili* is Finnish for
-brick: each terminal is a brick, the window is the wall.
+brick: each pane is a brick, the window is the wall.
 
 ## Features
 
 - **Auto-tiling.** Fullscreen, side by side, 2×2, 3×3 and on. Drag dividers to resize, drag a pane's top edge to
-  swap, reset to an even grid with one key.
+  swap, reset the layout with one key.
 - **Panes that tell you where you are.** Panes in the same git repository share a tint and a name chip that follows
   `cd`, and each title shows what is running, such as `bash` or `top`.
 - **Copy and paste that work.** ⌘C/⌘V on macOS; Ctrl+Shift+C/V on Windows and Linux, so Ctrl+C still interrupts.
@@ -80,6 +80,36 @@ step:
 
 - **Windows:** when SmartScreen says "Windows protected your PC", click **More info** → **Run anyway**.
 
+## Working with panes
+
+**Zen.** Zen mode shows the focused pane alone, centred, while the others keep running out of sight. Double-click a
+pane's title row or click its Zen icon to go in and out; drag the Zen pane's side edges to set its width.
+
+**Minimize and restore.** A pane's Minimize icon tucks it into a brick badge in the top bar, and its program keeps
+running. Hover a badge to peek at the pane (you can type into the peek), click it to bring the pane back, or
+right-click it to move or close it. A badge pulses while output arrives and shows the exit code when the
+program ends.
+
+**Tabs.** Each tab has its own layout of panes. Drag tabs to reorder them, double-click one to rename it, and
+right-click it to pop the whole tab out into a new window. Drag a pane by its top edge onto a tab to move it there.
+
+**Attention.** A pane whose program rings the bell or sends a notification gets a small brick on its title until you
+look at it, and the top bar counts the panes that need you. ⌘J (Ctrl+Shift+J on Windows and Linux) goes to the oldest,
+in whichever tab or window it is.
+
+**Find.** ⌘F (Ctrl+Shift+F) opens a find bar over the focused pane's output, with case, whole-word and regex options;
+the scrollbar marks every match.
+
+**Rearranging.** Drag a pane by its top edge onto another to swap the two, and drag the dividers to resize rows and
+columns. Reset layout in the top bar evens them out again.
+
+**Moving the focus.** ⌥⌘ and an arrow (Alt and an arrow on Windows and Linux) focuses the pane on that side, by where
+the panes sit on screen. Holding ⌘ (Alt) shows each pane's number for focusing it by number.
+
+**Closing.** Before closing a pane, tab or window that runs something other than its shell (a build, a server, a
+coding agent), or a tab of several panes, tiili asks first. Settings › Panes › Confirm closing makes that always or
+never.
+
 ## Shortcuts
 
 <!-- generated:shortcuts: `npm run docs` writes this from src/shortcuts.ts; after a merge conflict here, re-run it -->
@@ -88,54 +118,74 @@ step:
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
-| New terminal | ⌘T | Ctrl+Shift+T |
-| Close terminal | ⌘W | Ctrl+Shift+W |
-| Focus terminal 1–9 | ⌘1–⌘9 | Alt+1–Alt+9 |
-| Focus the terminal that needs you | ⌘J | Ctrl+Shift+J |
-| Move pane | ⌃⌘ + arrow | Ctrl+Alt+Shift + arrow |
-| Reset grid | ⌃⌘0 | Ctrl+Alt+Shift+0 |
+| New pane | ⌘T | Ctrl+Shift+T |
+| Close pane | ⌘W | Ctrl+Shift+W |
 | Minimize pane | ⇧⌘M | Ctrl+Shift+M |
-| New window | ⌘N | Ctrl+Shift+N |
-| Move pane to a new window | ⌃⌘N | Ctrl+Alt+Shift+N |
+| Restore the pane minimized last | ⌥⇧⌘M | Ctrl+Alt+Shift+M |
+
+### Focus
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Focus pane 1–9 | ⌘1–⌘9 | Alt+1–Alt+9 |
+| Focus the pane on that side | ⌥⌘ + arrow | Alt + arrow |
+| Focus the next pane | ⌘] | Ctrl+Shift+] |
+| Focus the previous pane | ⌘[ | Ctrl+Shift+[ |
+| Focus the pane that needs you | ⌘J | Ctrl+Shift+J |
 
 ### Tabs
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
 | New tab | ⇧⌘T | Ctrl+Alt+Shift+T |
-| Next tab | ⇧⌘] or ⌃Tab | Ctrl+PageDown |
-| Previous tab | ⇧⌘[ or ⌃⇧Tab | Ctrl+PageUp |
+| Next tab | ⇧⌘] or ⌃Tab | Ctrl+Tab or Ctrl+PageDown |
+| Previous tab | ⇧⌘[ or ⌃⇧Tab | Ctrl+Shift+Tab or Ctrl+PageUp |
 | Move pane to the next tab | ⌃⇧⌘] | Ctrl+Shift+PageDown |
 | Move pane to the previous tab | ⌃⇧⌘[ | Ctrl+Shift+PageUp |
 
-### Find
+### Layout
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
-| Find | ⌘F | Ctrl+Shift+F |
-| Next match | ⌘G | F3 |
-| Previous match | ⇧⌘G | Shift+F3 |
+| Move pane | ⌃⌘ + arrow | Ctrl+Alt+Shift + arrow |
+| Reset layout | ⌃⌘0 | Ctrl+Alt+Shift+0 |
 
-### View and edit
+### Clipboard and find
 
 | Action | macOS | Windows and Linux |
 | --- | --- | --- |
 | Copy | ⌘C | Ctrl+Shift+C |
 | Paste | ⌘V | Ctrl+Shift+V |
-| Select all | ⌘A | — |
+| Select all | ⌘A | Ctrl+Shift+A |
+| Find | ⌘F | Ctrl+Shift+F |
+| Next match | ⌘G | F3 |
+| Previous match | ⇧⌘G | Shift+F3 |
+
+### View
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| Zen mode | ⇧⌘Enter | Ctrl+Shift+Enter |
 | Larger text | ⌘= | Ctrl+= |
 | Smaller text | ⌘− | Ctrl+− |
 | Reset text size | ⌘0 | Ctrl+0 |
-| Zen mode | ⇧⌘Enter | Ctrl+Shift+Enter |
+
+### Window and app
+
+| Action | macOS | Windows and Linux |
+| --- | --- | --- |
+| New window | ⌘N | Ctrl+Shift+N |
+| Move pane to a new window | ⌃⌘N | Ctrl+Alt+Shift+N |
 | Settings | ⌘, | Ctrl+, |
+| Keyboard shortcuts | ⌘/ | Ctrl+Shift+/ |
 
 <!-- end generated:shortcuts -->
 
 Plain Ctrl+V pastes too on Windows. On Linux it goes to the shell (quoted-insert) or to Vim (visual block) by default.
-Settings › Behaviour › Paste turns "Ctrl+V pastes" on or off on either.
+Settings › Keyboard › Paste turns "Ctrl+V pastes" on or off on either.
 
 Likewise plain Ctrl+C copies on Windows while text is selected, and interrupts when nothing is. On Linux it always
-interrupts by default. Settings › Behaviour › Copy turns "Ctrl+C copies a selection" on or off on either.
+interrupts by default. Settings › Keyboard › Copy turns "Ctrl+C copies a selection" on or off on either.
 
 On Windows the name chip follows `cd` only when your shell reports its folder: see
 [Windows: let the chip follow `cd`](docs/windows-cd.md).
@@ -143,9 +193,9 @@ On Windows the name chip follows `cd` only when your shell reports its folder: s
 ## Coding agents
 
 tiili comes with a [Claude Code](https://claude.com/claude-code) skill, `tiili-tiles`, that fans work out into
-tiles: one terminal per task, each running its own Claude session. Its first recipe reviews pull requests side by
+panes: one pane per task, each running its own Claude session. Its first recipe reviews pull requests side by
 side: ask Claude to review PRs 12 and 15 (or just "the open PRs" for the three most recent), and each gets its own
-git worktree and tile. It needs [`gh`](https://cli.github.com) (signed in with `gh auth login`), `claude` and
+git worktree and pane. It needs [`gh`](https://cli.github.com) (signed in with `gh auth login`), `claude` and
 `tiili` on your PATH, and Claude Code has to run inside a tiili pane: `tiili open` works only from one.
 
 Turn it on in Settings → Integrations: tick it and save. Untick it and save to remove it. You can also install it

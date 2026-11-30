@@ -1,7 +1,9 @@
 // @harvaaja-test-tier: fast
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, type Settings } from "./settings";
-import { createSettingsSession, dirty, type SettingsSession, turnsOffRestore, whileTyping } from "./settingsSession";
+import {
+  createSettingsSession, dirty, rebase, type SettingsSession, turnsOffRestore, whileTyping,
+} from "./settingsSession";
 
 const opening: Settings = { ...DEFAULT_SETTINGS, theme: "nord" };
 const dracula: Settings = { ...DEFAULT_SETTINGS, theme: "dracula" };
@@ -87,5 +89,38 @@ describe("turnsOffRestore", () => {
     ["saving with it left off deletes nothing", false, false, false],
   ])("%s", (_name, before, after, cleared) => {
     expect(turnsOffRestore(restoring(dracula, before), restoring(big, after))).toBe(cleared);
+  });
+});
+
+const zen = (settings: Settings, width: number): Settings => ({ ...settings, zen: { width } });
+const noSplash = (settings: Settings): Settings =>
+  ({ ...settings, behaviour: { ...settings.behaviour, startupSplash: false } });
+
+const rebaseCases: [string, Settings, Settings, Settings, Settings][] = [
+  // name, saved, draft, saved elsewhere, draft after
+  ["nothing edited: the draft becomes what was saved elsewhere", opening, opening, zen(opening, 200), zen(opening, 200)],
+  ["Dragging a Zen edge keeps an unsaved theme", opening, dracula, zen(opening, 200), zen(dracula, 200)],
+  ["the splash's opt-out keeps an unsaved font size", opening, big, noSplash(opening), noSplash(big)],
+  ["an edited field keeps the draft's value over the one saved elsewhere", opening, dracula,
+    { ...opening, theme: "savi" }, dracula],
+  ["a nested edit keeps only that field: the font size stays, the family comes from elsewhere", opening, big,
+    { ...opening, font: { ...opening.font, family: "Victor Mono" } },
+    { ...opening, font: { ...opening.font, family: "Victor Mono", size: 16 } }],
+  ["an edit undone by hand is no edit", opening, { ...opening }, stacked, stacked],
+];
+
+describe("rebase", () => {
+  it.each(rebaseCases)("%s", (_name, saved, draft, next, after) => {
+    expect(rebase(saved, draft, next)).toEqual(after);
+  });
+
+  it("adopt: settings saved elsewhere become the baseline and the edits stay unsaved on top", () => {
+    const session = createSettingsSession(opening);
+    session.edit(dracula);
+    expect(session.adopt(zen(opening, 200))).toEqual(zen(dracula, 200));
+    expect(session.saved).toEqual(zen(opening, 200));
+    expect(session.draft).toEqual(zen(dracula, 200));
+    expect(dirty(session)).toBe(true);
+    expect(session.cancel()).toEqual(zen(opening, 200));
   });
 });

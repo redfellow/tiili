@@ -1,4 +1,4 @@
-import type { InstalledShells, UnsavedChoice } from "./backend";
+import type { InstalledShells, ShellProblem, UnsavedChoice } from "./backend";
 import type { Platform } from "./keymap";
 import {
   integrationChanges, type IntegrationOutcome, integrationRowView, type Integrations, type IntegrationStatus,
@@ -7,7 +7,7 @@ import {
 import { TILING_MODES, type TilingMode } from "./layout";
 import { MIN_RESPONSIVE_LINE_HEIGHT, MIN_RESPONSIVE_SIZE, RESPONSIVE_STRENGTH } from "./responsive";
 import {
-  APP_ICONS, type AppIcon, BOUNCE_MODES, type BounceMode, CURSOR_STYLES, ctrlCCopies, ctrlCCopyFor, ctrlVPasteFor, ctrlVPastes, type CursorStyle,
+  APP_ICONS, type AppIcon, BOUNCE_MODES, type BounceMode, CONFIRM_CLOSE, type ConfirmClose, CURSOR_STYLES, ctrlCCopies, ctrlCCopyFor, ctrlVPasteFor, ctrlVPastes, type CursorStyle,
   DEFAULT_FONT_FAMILY, DEFAULT_SETTINGS, FONT_RANGES, fontFamilyList, INACTIVE_OPACITY, normalize, NOTIFY_MODES,
   type NotifyMode,
   type PromptId, SCROLLBACK_RANGE, type Settings, ZEN_WIDTH_RANGE,
@@ -16,6 +16,7 @@ import { PROMPT_STYLES, type PromptSegment } from "./promptStyles";
 import { REMOTE_SNIPPETS, type RemoteShell } from "./remoteSnippets";
 import { createSettingsSession, dirty, same, turnsOffRestore, whileTyping } from "./settingsSession";
 import { THEMES, type Theme } from "./themes";
+import { clipboardFailureMessage, showError } from "./toast";
 import { fallbackCell, pictureWindowSize, type PictureWindow, tilingPicture } from "./tilingPicture";
 import { APP_PR, APP_VERSION, settingsVersionLabel, VERSION_LABEL } from "./version";
 
@@ -25,7 +26,7 @@ const BUNDLED_FONTS = [
 ];
 /**
  * Fonts to look for when the webview can't list the installed ones (`queryLocalFonts` is Chromium only); only the
- * ones that are actually installed show under "OS".
+ * ones that are actually installed show under "Installed".
  */
 const COMMON_MONO_FONTS = [
   "Geist Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", "Iosevka", "Source Code Pro", "Hack",
@@ -42,6 +43,44 @@ const LIGATURE_SAMPLE = "-> => != === <= >= ::";
 const PREVIEW_MAX_SIZE = 18;
 /** The Shell menu's Other… entry; no shell path can be this value. */
 const OTHER_SHELL = "\u0000other";
+
+/** A shell a user might type the path of on each platform: the shell path field's placeholder and examples. */
+export const SHELL_EXAMPLES: Record<Platform, string> = {
+  macos: "/opt/homebrew/bin/nu",
+  windows: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+  linux: "/usr/bin/fish",
+};
+
+/** The line under the shell path field saying why `problem` keeps that path from starting a pane on `platform`. */
+export function shellProblemText(problem: ShellProblem, platform: Platform): string {
+  const example = SHELL_EXAMPLES[platform];
+  switch (problem) {
+    case "notAbsolute":
+      return `Enter the shell's full path, such as ${example}.`;
+    case "missing":
+      return platform === "windows"
+        ? `tiili can't find this program. Enter its full path, such as ${example}.`
+        : "There is no file at this path.";
+    case "folder":
+      return "This is a folder. Enter the path of the shell program inside it.";
+    case "notExecutable":
+      return "This file can't be run. Check that it is a program and that you may run it.";
+  }
+}
+
+/**
+ * Whether Save must stop for the shell path: it names a shell that can't start (`problem`) and is not the path
+ * already saved, so a wrong path is never written; one saved earlier that stopped working only shows its problem.
+ */
+export function shellBlocksSave(savedShell: string, writtenShell: string, problem: ShellProblem | null): boolean {
+  return problem !== null && writtenShell !== savedShell;
+}
+
+/** The settings tabs in order; Style opens first. */
+export const SETTINGS_TABS = [
+  "Style", "Typography", "Panes", "Keyboard", "Notifications", "General", "Integrations",
+] as const;
+type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export interface SettingsDialogOptions {
   initial: Settings;
@@ -79,16 +118,24 @@ export interface SettingsDialogOptions {
    * it the menu offers System default and Other… only.
    */
   installedShells?: () => Promise<InstalledShells>;
+  /**
+   * Why a shell path cannot start a pane, or null when it can; asked when the path field is left and on Save. Without
+   * it every path is taken as it is.
+   */
+  checkShell?: (path: string) => Promise<ShellProblem | null>;
 }
 
 export interface SettingsDialog {
   open(): void;
-  /** Takes settings saved elsewhere (the splash's "tiili no-splash") as the saved and previewed settings. */
+  /** Takes settings saved elsewhere as the saved settings, keeping unsaved edits (see {@link SettingsPage.adopt}). */
   adopt(settings: Settings): void;
 }
 
 export interface SettingsPage {
-  /** Takes settings saved elsewhere (another window) as the saved and previewed settings. */
+  /**
+   * Takes settings saved elsewhere (another window, an edge drag's Zen width, the splash's opt-out) as the saved
+   * settings, keeping the user's unsaved edits on top of them in the form and the preview.
+   */
   adopt(settings: Settings): void;
   /**
    * The OS close control: asks first when something is unsaved; resolves true once back to the opening settings, so
@@ -227,17 +274,18 @@ function tilingIcon(mode: TilingMode, shape?: PictureWindow): HTMLElement {
   return icon;
 }
 
-const CURSOR_LABELS: Record<CursorStyle, string> = { block: "Brick", underline: "Underline", bar: "Bar" };
+const CURSOR_LABELS: Record<CursorStyle, string> = { block: "Block", underline: "Underline", bar: "Bar" };
 const APP_ICON_LABELS: Record<AppIcon, string> = { system: "System", light: "Light", dark: "Dark" };
 const NOTIFY_LABELS: Record<NotifyMode, string> = {
   messages: "Messages", messagesAndBells: "Messages and bells", off: "Off",
 };
 const BOUNCE_LABELS: Record<BounceMode, string> = { once: "Once", untilReturn: "Until I return", never: "Never" };
+const CONFIRM_CLOSE_LABELS: Record<ConfirmClose, string> = { busy: "When busy", always: "Always", never: "Never" };
 /** Where each platform shows the app icon, and what its icon does to ask for attention. */
 const APP_ICON_PLACES: Record<Platform, { place: string; asks: string }> = {
   macos: { place: "Dock", asks: "Bounce" },
   windows: { place: "Taskbar", asks: "Flash" },
-  linux: { place: "Launcher", asks: "Urgency" },
+  linux: { place: "App icon", asks: "Request attention" },
 };
 
 /** The "DEFAULT" tag on the default choice's card or row. */
@@ -587,9 +635,10 @@ function terminalRun(prompt: PromptSegment[][], command: string, output: HTMLEle
 }
 
 /**
- * Builds the settings form: tabs for Style (Theme, Prompt, Terminal), Typography (Font) and Behaviour (Shell, Tiling,
- * Panes, Attention, App, Remote shells) and Integrations (Coding agents) at the top, a live preview under them on Style and
- * Typography, the selected tab's body, which alone scrolls, and a footer with Reset to defaults, Cancel and Save. Every
+ * Builds the settings form: tabs for Style (Theme, Prompt, Terminal), Typography (Font), Panes (Tiling, Panes),
+ * Keyboard (Clipboard, and Pane focus on Windows and Linux), Notifications (Attention), General (Shell, App) and Integrations (Coding agents, Remote shells)
+ * at the top, a live preview under them on Style and Typography, the selected tab's body, which alone scrolls, and a
+ * footer with Reset to defaults, any error, Cancel and Save. Every
  * change applies at once as a preview; only Save writes it, and Cancel and Esc go back to the opening settings. Either
  * one then calls `close`. Integrations are not previewed: Save installs the ticked ones and uninstalls the unticked
  * ones, and stays open on the Integrations tab when one of them fails.
@@ -607,17 +656,17 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     row.append(element("span", {}, item.name));
     if (item.id === DEFAULT_FONT_FAMILY) row.append(defaultTag());
   });
-  /** Fills the family list: a Bundled and an OS group, with `selected` kept even if it is in neither. */
+  /** Fills the family list: a Bundled and an Installed group, with `selected` kept even if it is in neither. */
   const renderFamilies = (selected: string) => {
     const listed = (names: string[]) => names.map((name) => ({ id: name, name }));
     const os = osFonts.includes(selected) || BUNDLED_FONTS.includes(selected) ? osFonts : [...osFonts, selected];
-    family.setGroups([{ label: "Bundled", items: listed(BUNDLED_FONTS) }, { label: "OS", items: listed(os) }]);
+    family.setGroups([{ label: "Bundled", items: listed(BUNDLED_FONTS) }, { label: "Installed", items: listed(os) }]);
     family.show(selected);
   };
   const tilingItems = TILING_MODES.map((id) => ({ id, name: TILING_LABELS[id] }));
   // The Grid picture follows the shape of the window the settings belong to, as it is when they open.
   const gridPicture = pictureWindow(options.initial.font);
-  const tiling = cardGrid("Tiling", "settings-tiling-cards", tilingItems, changed, locked, (card, item) => {
+  const tiling = cardGrid("Layout", "settings-tiling-cards", tilingItems, changed, locked, (card, item) => {
     card.append(tilingIcon(item.id as TilingMode, gridPicture), element("span", { className: "settings-card-name" }, item.name));
     if (item.id === DEFAULT_SETTINGS.tiling.layout) card.append(defaultTag());
   });
@@ -642,6 +691,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const restoreScrollback = element("input", { type: "checkbox", name: "restoreScrollback" });
   const ctrlVPaste = element("input", { type: "checkbox", name: "ctrlVPaste" });
   const ctrlCCopy = element("input", { type: "checkbox", name: "ctrlCCopy" });
+  const altFocusesPanes = element("input", { type: "checkbox", name: "altFocusesPanes" });
   scrollback.setAttribute("aria-label", "Scrollback lines");
   const zenWidth = numberInput("zenWidth", ZEN_WIDTH_RANGE);
   zenWidth.setAttribute("aria-label", "Zen width in columns");
@@ -651,6 +701,9 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const notify = segmented("Notify", NOTIFY_MODES.map((value) => ({ value, label: NOTIFY_LABELS[value] })), changed);
   const badge = element("input", { type: "checkbox", name: "attentionBadge" });
   const bounce = segmented(asks, BOUNCE_MODES.map((value) => ({ value, label: BOUNCE_LABELS[value] })), changed);
+  const confirmClose = segmented("Confirm closing",
+    CONFIRM_CLOSE.map((value) => ({ value, label: CONFIRM_CLOSE_LABELS[value] })), changed);
+  // Errors show in the footer, beside Cancel and Save, wherever the body is scrolled; the raw error is its tooltip.
   const status = element("p", { className: "settings-status" });
   status.setAttribute("role", "status");
 
@@ -658,9 +711,11 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   // any other path. A saved path that is not in the list shows as Other… with that path.
   const shellMenu = element("select", { name: "shell" });
   shellMenu.setAttribute("aria-label", "Shell");
-  const shellPath = element("input", { type: "text", name: "shellPath", placeholder: "/opt/homebrew/bin/nu" });
+  const shellPath = element("input", { type: "text", name: "shellPath", placeholder: SHELL_EXAMPLES[options.platform] });
   shellPath.spellcheck = false;
   shellPath.setAttribute("aria-label", "Shell path");
+  const shellError = element("p", { className: "settings-field-error", id: "settings-shell-error", hidden: true });
+  shellPath.setAttribute("aria-describedby", shellError.id);
   let installed: InstalledShells = { default: "", shells: [] };
   // Other… stays chosen once picked or typed into, even while its path is empty or names a listed shell.
   let shellOther = false;
@@ -676,15 +731,44 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     shellPath.hidden = !other;
     shellPath.value = other ? chosen : "";
   };
+  /** Shows `problem` under the shell path field, or clears it with null. */
+  const showShellProblem = (problem: ShellProblem | null) => {
+    shellError.textContent = problem ? shellProblemText(problem, options.platform) : "";
+    shellError.hidden = problem === null;
+    shellPath.setAttribute("aria-invalid", String(problem !== null));
+  };
+  let shellChecks = 0;
+  /**
+   * Checks the shell chosen now and shows what is wrong with it under the field; resolves the problem, or null when
+   * the shell can start or a later check overtook this one. System default and the listed shells need no check.
+   */
+  const checkShell = async (): Promise<ShellProblem | null> => {
+    const check = ++shellChecks;
+    const path = shellMenu.value === OTHER_SHELL ? shellPath.value.trim() : "";
+    if (!path || !options.checkShell) {
+      showShellProblem(null);
+      return null;
+    }
+    // A check that fails says nothing; the pane falls back to the default as before.
+    const problem = await options.checkShell(path).catch(() => null);
+    if (check !== shellChecks) return null;
+    showShellProblem(problem);
+    return problem;
+  };
   shellMenu.addEventListener("change", () => {
     shellOther = shellMenu.value === OTHER_SHELL;
+    void checkShell();
     if (!shellOther) return;
     shellPath.hidden = false;
     shellPath.focus();
   });
   shellPath.addEventListener("input", () => {
     shellOther = true;
+    shellChecks++;
+    showShellProblem(null);
   });
+  // Checked once the field is left (or Enter), not on every key, so a path half typed is not called wrong.
+  shellPath.addEventListener("change", () => void checkShell());
 
   const reset = element("button", { type: "button", className: "settings-reset" }, "Reset to defaults");
   const confirmReset = element("button", { type: "button", className: "settings-reset" }, "Reset");
@@ -754,7 +838,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
         row("Bold weight", weightBold.control),
         row("Line height", lineHeight.control),
         row("Letter spacing (px)", letterSpacing.control),
-        row("Ligatures", check(ligatures, "On"), ligatureExample))));
+        row("Ligatures", check(ligatures, "Use ligatures"), ligatureExample))));
 
   const checkNow = element("button", { type: "button", className: "settings-check-updates" }, "Check now");
   const checkResult = element("span", { className: "settings-update-result" });
@@ -776,6 +860,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       });
   });
 
+  const copyFailed = (error: unknown) => showError(clipboardFailureMessage("copy", error), error);
   // Nothing here is saved: the snippet is only shown and copied.
   const snippet = element("pre", { className: "settings-snippet", tabIndex: 0 });
   const shell = segmented<RemoteShell>("Shell",
@@ -785,15 +870,14 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   };
   const copy = element("button", { type: "button", className: "settings-copy" }, "Copy");
   copy.setAttribute("aria-label", "Copy the snippet");
-  copy.addEventListener("click", () => void options.copy(snippet.textContent ?? "").catch(() => {}));
+  copy.addEventListener("click", () => void options.copy(snippet.textContent ?? "").catch(copyFailed));
 
   const copyAgents = element("button", { type: "button", className: "settings-copy" }, "Copy");
   copyAgents.setAttribute("aria-label", "Copy the Claude Code setting");
-  copyAgents.addEventListener("click", () => void options.copy(CLAUDE_CODE_SETTING).catch(() => {}));
+  copyAgents.addEventListener("click", () => void options.copy(CLAUDE_CODE_SETTING).catch(copyFailed));
 
-  const behaviourFields = [
-    section("Shell", "Applies to new panes.", row("Program", shellMenu, shellPath)),
-    section("Tiling", "How panes are arranged as you open and close them.", tiling.grid),
+  const paneFields = [
+    section("Layout", "How panes are arranged as you open and close them.", tiling.grid),
     section("Panes", undefined,
       row("Responsive text", check(responsiveOn, "Shrink text in small panes"),
         element("span", { className: "settings-row-sub" }, "Strength"), responsiveStrength.control,
@@ -801,9 +885,26 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
           `Font size, line height and (slightly) letter spacing shrink as a pane gets smaller than the window, down ` +
           `to ${MIN_RESPONSIVE_SIZE} px and a line height of ${MIN_RESPONSIVE_LINE_HEIGHT}. Higher strength shrinks ` +
           "faster.")),
-      row("Hover", check(hoverHighlight, "Highlight the terminal under the mouse")),
+      row("Hover", check(hoverHighlight, "Highlight the pane under the mouse")),
+      row("Confirm closing", confirmClose.el,
+        infoButton("Confirm closing",
+          "Before closing a pane, tab or window, or quitting tiili, ask first: when a program other than the shell " +
+          "is running in it (a build, a server or a coding agent) or a tab holds more than one pane, always, or " +
+          "never. \"Don't ask again\" in that question sets this to Never.")),
       row("Scrollback lines", scrollback),
-      ...(options.platform === "macos" ? [] : [
+      row("Zen width", zenWidth, element("span", { className: "settings-row-sub" }, "columns"),
+        infoButton("Zen width",
+          `Zen mode (${options.platform === "macos" ? "⇧⌘↩" : "Ctrl+Shift+Enter"}) shows the focused pane alone, ` +
+          "centred at this width and at most 90% of the window. Dragging its side edges sets it too."))),
+  ];
+
+  // macOS copies and pastes with ⌘C and ⌘V, so Ctrl+C and Ctrl+V always reach the program and there is no choice.
+  const keyboardFields = [
+    section("Clipboard", undefined,
+      ...(options.platform === "macos" ? [
+        row("Copy and paste", element("span", { className: "settings-row-note" },
+          "⌘C copies and ⌘V pastes. Ctrl+C and Ctrl+V always go to the program in the pane.")),
+      ] : [
         row("Paste", check(ctrlVPaste, "Ctrl+V pastes"),
           infoButton("Paste",
             "Ctrl+Shift+V always pastes. With this on, plain Ctrl+V pastes too; off, Ctrl+V goes to the program in " +
@@ -813,15 +914,20 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
             "Ctrl+Shift+C always copies. With this on, plain Ctrl+C copies too while text is selected, and clears the " +
             "selection; with nothing selected it interrupts as usual. Off, Ctrl+C always interrupts. On by default " +
             "on Windows, off on Linux.")),
-      ]),
-      row("Reopen", check(restoreScrollback, "Restore scrollback and commands"),
-        infoButton("Reopen",
-          "tiili always reopens its windows, panes and folders. With this on, each pane also gets back its " +
-          "scrollback and a line naming the command that was running. Off, neither is kept on disk.")),
-      row("Zen width", zenWidth, element("span", { className: "settings-row-sub" }, "columns"),
-        infoButton("Zen width",
-          `Zen mode (${options.platform === "macos" ? "⇧⌘↩" : "Ctrl+Shift+Enter"}) shows the focused pane alone, ` +
-          "centred at this width and at most 90% of the window. Dragging its side edges sets it too."))),
+      ])),
+    // macOS focuses panes with ⌘ keys, which programs in the pane never get, so there is no choice.
+    ...(options.platform === "macos" ? [] : [
+      section("Pane focus", undefined,
+        row("Alt keys", check(altFocusesPanes, "Alt+1–9 and Alt+arrows focus panes"),
+          infoButton("Alt keys",
+            "With this on, Alt+1 to Alt+9 focus pane 1 to 9 and Alt+arrows the pane on that side. Off, they go to " +
+            "the program in the pane, as the digit argument in the shell or window switching in irssi and WeeChat. " +
+            "Ctrl+Shift+] and Ctrl+Shift+[ focus the next and previous pane either way.")),
+      ),
+    ]),
+  ];
+
+  const notificationFields = [
     section("Attention",
       "A pane whose program rings the bell or sends a notification gets a brick on its title until you look at it. " +
       `${options.platform === "macos" ? "⌘J" : "Ctrl+Shift+J"} goes to the oldest one.`,
@@ -831,23 +937,32 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
           (options.platform === "windows" ? " Windows shows them only in installed builds of tiili." : ""))),
       row(place, check(badge, "Badge the app icon"), element("span", { className: "settings-row-sub" }, asks),
         bounce.el),
-      row("Agents", element("span", {}, "Claude Code needs one setting"), copyAgents,
-        infoButton("Agents",
+      row("Claude Code", element("span", {}, "Add one line to its settings so tiili hears when it waits"), copyAgents,
+        infoButton("Claude Code",
           `Add ${CLAUDE_CODE_SETTING} to Claude Code's global config so it tells tiili when it is waiting for you.`))),
+  ];
+
+  const generalFields = [
+    section("Shell", "Applies to new panes.", row("Shell", shellMenu, shellPath), shellError),
     section("App", undefined,
       row("Startup", check(startupSplash, "Play the tiili splash when tiili opens"),
         infoButton("Startup", "Any key or click skips it.")),
       row("Updates", check(updatesAuto, "Check automatically"),
         ...(options.checkForUpdates ? [checkNow, checkResult] : []),
         infoButton("Updates",
-          "Once a day, when tiili opens, it asks GitHub for the latest version: one anonymous request."))),
-    section("Remote shells",
-      "Add the snippet for your shell to a remote machine's shell startup file, and a pane that connects there " +
-      "shows that machine's folder and repository. tmux and screen on the remote machine hide it. A snippet " +
-      "added before tiili grouped git worktrees under their repository needs replacing with this one.",
-      element("div", { className: "settings-snippet-head" }, shell.el, copy),
-      snippet),
+          "Once a day, when tiili opens, it asks GitHub for the latest version: one anonymous request.")),
+      row("Reopen", check(restoreScrollback, "Restore scrollback and commands"),
+        infoButton("Reopen",
+          "tiili always reopens its windows, panes and folders. With this on, each pane also gets back its " +
+          "scrollback and a line naming the command that was running. Off, neither is kept on disk."))),
   ];
+
+  const remoteFields = section("Remote shells",
+    "Add the snippet for your shell to a remote machine's shell startup file, and a pane that connects there " +
+    "shows that machine's folder and repository. tmux and screen on the remote machine hide it. A snippet " +
+    "added before tiili grouped git worktrees under their repository needs replacing with this one.",
+    element("div", { className: "settings-snippet-head" }, shell.el, copy),
+    snippet);
 
   // Nothing is installed or uninstalled until Save; the boxes only record what to change.
   const integrationNote = element("p", { className: "settings-status" });
@@ -887,6 +1002,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   /** Reads the rows from disk and PATH again, dropping the user's ticks, and shows `failures` on their rows. */
   const loadIntegrations = async (failures: Map<string, IntegrationOutcome>) => {
     const load = ++integrationLoads;
+    integrationNote.removeAttribute("title");
     ticked.clear();
     outcomes = failures;
     integrationRows = [];
@@ -903,8 +1019,10 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       integrationNote.textContent = "";
     } catch (error) {
       if (load !== integrationLoads) return;
-      integrationNote.textContent =
-        `Couldn't read the integrations: ${String(error)}. Close Settings and open them again to retry.`;
+      console.error(error);
+      integrationNote.textContent = "Couldn't check which integrations are installed. Close Settings and open them " +
+        "again to retry.";
+      integrationNote.title = String(error);
     }
     renderIntegrations();
   };
@@ -918,14 +1036,22 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   integrationFields.querySelector("legend > span")?.after(
     element("span", { className: "settings-tag settings-tag-inline" }, "EXPERIMENTAL"));
 
-  const stylePanel = element("div", { className: "settings-panel", id: "settings-panel-style" }, ...styleFields);
-  const typography = element("div", { className: "settings-panel", id: "settings-panel-typography" }, fontFields);
-  const behaviour = element("div", { className: "settings-panel", id: "settings-panel-behaviour" },
-    ...behaviourFields);
-  const integrationsPanel = element("div", { className: "settings-panel", id: "settings-panel-integrations" },
-    integrationFields);
-  const panels = [stylePanel, typography, behaviour, integrationsPanel];
-  const tabs = ["Style", "Typography", "Behaviour", "Integrations"].map((name, i) => {
+  const fieldsOf: Record<SettingsTab, HTMLFieldSetElement[]> = {
+    Style: styleFields,
+    Typography: [fontFields],
+    Panes: paneFields,
+    Keyboard: keyboardFields,
+    Notifications: notificationFields,
+    General: generalFields,
+    Integrations: [integrationFields, remoteFields],
+  };
+  const allFields = SETTINGS_TABS.flatMap((name) => fieldsOf[name]);
+  const panels = SETTINGS_TABS.map((name) => element("div",
+    { className: "settings-panel", id: `settings-panel-${name.toLowerCase()}` }, ...fieldsOf[name]));
+  const panelOf = (name: SettingsTab) => panels[SETTINGS_TABS.indexOf(name)];
+  /** The tabs that show the live preview: the looks it draws are set there. */
+  const previewed = [panelOf("Style"), panelOf("Typography")];
+  const tabs = SETTINGS_TABS.map((name, i) => {
     const tab = element("button", { type: "button", className: "settings-tab", id: `settings-tab-${i}` }, name);
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-controls", panels[i].id);
@@ -937,8 +1063,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     panel.setAttribute("role", "tabpanel");
     panel.setAttribute("aria-labelledby", tabs[i].id);
   });
-  const body = element("div", { className: "settings-body" },
-    stylePanel, typography, behaviour, integrationsPanel, status);
+  const body = element("div", { className: "settings-body" }, ...panels);
   /**
    * Shows tab `index` and its panel, with the preview on Style and Typography only; `focus` moves the keyboard to the
    * tab.
@@ -949,7 +1074,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       tab.tabIndex = i === index ? 0 : -1;
       panels[i].hidden = i !== index;
     });
-    preview.hidden = panels[index] === behaviour || panels[index] === integrationsPanel;
+    preview.hidden = !previewed.includes(panels[index]);
     body.scrollTop = 0;
     if (focus) tabs[index].focus();
   };
@@ -971,7 +1096,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     body,
     element("footer", { className: "settings-footer" },
       element("span", { className: "settings-version" }, `tiili ${settingsVersionLabel(VERSION_LABEL, APP_PR)}`),
-      reset, confirm, element("div", { className: "settings-actions" }, cancel, save)),
+      reset, confirm, status, element("div", { className: "settings-actions" }, cancel, save)),
   );
   const show = (settings: Settings) => {
     theme.show(settings.theme);
@@ -999,6 +1124,8 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     restoreScrollback.checked = settings.behaviour.restoreScrollback;
     ctrlVPaste.checked = ctrlVPastes(settings.behaviour.ctrlVPaste, options.platform);
     ctrlCCopy.checked = ctrlCCopies(settings.behaviour.ctrlCCopy, options.platform);
+    confirmClose.set(settings.behaviour.confirmClose);
+    altFocusesPanes.checked = settings.behaviour.altFocusesPanes;
     zenWidth.value = String(settings.zen.width);
     updatesAuto.checked = settings.updates.autoCheck;
     appIcon.set(settings.appIcon);
@@ -1035,6 +1162,9 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       restoreScrollback: restoreScrollback.checked,
       ctrlVPaste: ctrlVPasteFor(ctrlVPaste.checked, options.platform),
       ctrlCCopy: ctrlCCopyFor(ctrlCCopy.checked, options.platform),
+      confirmClose: confirmClose.value(),
+      // On macOS the checkbox is not shown and keeps the saved value.
+      altFocusesPanes: altFocusesPanes.checked,
     },
     zen: { width: zenWidth.valueAsNumber },
     inactive: { opacity: inactiveOpacity.input.valueAsNumber, desaturate: inactiveDesaturate.checked },
@@ -1045,14 +1175,21 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     shell: shellMenu.value === OTHER_SHELL ? shellPath.value : shellMenu.value,
   });
 
-  const report = (error: unknown) => {
-    status.textContent = String(error);
+  /** Shows `what` went wrong in the footer, in plain words, with the error itself as its tooltip and in the console. */
+  const report = (what: string) => (error: unknown) => {
+    console.error(error);
+    status.textContent = what;
+    status.title = String(error);
+  };
+  const clearStatus = () => {
+    status.textContent = "";
+    status.removeAttribute("title");
   };
 
   /** Applies `settings` live and redraws the preview from them. */
   const apply = (settings: Settings) => {
     renderPreview(settings);
-    return Promise.resolve(options.apply(settings)).catch(report);
+    return Promise.resolve(options.apply(settings)).catch(report("Couldn't show these settings in the window."));
   };
 
   const change = (next: Settings) => {
@@ -1072,7 +1209,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const lock = (on: boolean) => {
     saving = on;
     // A disabled section disables its checkboxes, sliders, segment buttons, Copy and Check now.
-    for (const fields of [...styleFields, fontFields, ...behaviourFields, integrationFields]) fields.disabled = on;
+    for (const fields of allFields) fields.disabled = on;
     for (const control of [cursorStyle, appIcon, notify, bounce, shell]) control.setDisabled(on);
     if (on) ask(false);
     reset.disabled = save.disabled = cancel.disabled = on;
@@ -1100,7 +1237,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       failures = new Map(made.filter((outcome) => !outcome.ok).map((outcome) => [outcome.id, outcome]));
       failed = failures.size > 0;
     } catch (error) {
-      report(error);
+      report("Couldn't change the integrations.")(error);
       failed = true;
     }
     if (!failed) {
@@ -1110,7 +1247,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       renderIntegrations();
       return true;
     }
-    showTab(panels.indexOf(integrationsPanel));
+    showTab(SETTINGS_TABS.indexOf("Integrations"));
     await loadIntegrations(failures);
     return false;
   };
@@ -1134,7 +1271,8 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
 
   /**
    * Save: write the previewed settings, make the integration changes and close; on failure stay open with the error,
-   * on the Integrations tab when an integration failed.
+   * on the Integrations tab when an integration failed, and on General with the shell path's problem when the path
+   * typed there cannot start a pane.
    */
   const commit = async () => {
     if (saving) return;
@@ -1144,13 +1282,21 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     const written = session.draft;
     const turnedOff = turnsOffRestore(session.saved, written);
     try {
+      if (shellBlocksSave(session.saved.shell, written.shell, await checkShell())) {
+        lock(false);
+        showTab(SETTINGS_TABS.indexOf("General"));
+        status.textContent = "Fix the shell path, or choose another shell, before saving.";
+        status.removeAttribute("title");
+        shellPath.focus();
+        return;
+      }
       await options.save(written);
       session.commit(written);
       if (turnedOff) await options.clearRestored?.().catch(() => {});
-      status.textContent = "";
+      clearStatus();
       if (await applyIntegrations()) close();
     } catch (error) {
-      report(error);
+      report("Couldn't save the settings. Try again, or press Cancel to leave them as they were.")(error);
     } finally {
       lock(false);
     }
@@ -1171,7 +1317,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     try {
       choice = await options.confirmUnsaved();
     } catch (error) {
-      report(error);
+      report("Couldn't ask about the unsaved changes. Press Save or Cancel instead.")(error);
       return false;
     } finally {
       asking = false;
@@ -1199,6 +1345,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     shellOther = false;
     change(DEFAULT_SETTINGS);
     show(session.draft);
+    void checkShell();
     ask(false, true);
   });
   keepSettings.addEventListener("click", () => ask(false, true));
@@ -1218,7 +1365,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   return {
     form,
     reset() {
-      status.textContent = "";
+      clearStatus();
       checkResult.textContent = "";
       shell.set("bash");
       showSnippet();
@@ -1238,14 +1385,21 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       }).catch(() => {});
       // Shown once on screen, so the selected theme card can scroll into view.
       show(session.saved);
+      // A saved path that no longer starts a shell says so at once.
+      void checkShell();
       theme.grid.focus();
       theme.reveal();
     },
     adopt(settings) {
-      shellOther = false;
-      session.commit(settings);
-      session.edit(settings);
-      if (form.isConnected) show(settings);
+      // Edits stay on top of what was saved elsewhere, in the form and in the preview; the rest follows it.
+      const before = session.draft;
+      const draft = session.adopt(settings);
+      if (!same(before, draft) || !same(draft, settings)) void apply(draft);
+      if (!form.isConnected) return;
+      // A scrollback being typed is not in the draft yet; showing the draft must not wipe it.
+      const typing = document.activeElement === scrollback ? scrollback.value : undefined;
+      show(draft);
+      if (typing !== undefined) scrollback.value = typing;
     },
     revert,
     requestClose,

@@ -1,7 +1,7 @@
 # tiili: concept
 
-tiili is a desktop terminal that tiles its terminals automatically, so you can run many coding agents side by side
-and still tell them apart. *Tiili* is Finnish for brick: each terminal is a brick, and the window is the wall.
+tiili is a desktop terminal that tiles its panes automatically, so you can run many coding agents side by side
+and still tell them apart. *Tiili* is Finnish for brick: each pane is a brick, and the window is the wall.
 
 ## Why it exists
 
@@ -15,9 +15,9 @@ derived from Waffle's binaries, name or artwork.
 
 ## What it does
 
-- **Auto-tiling.** Opening a terminal places it: fullscreen, then two side by side, then a 2×2 grid, then 3×3,
+- **Auto-tiling.** Opening a pane places it: fullscreen, then two side by side, then a 2×2 grid, then 3×3,
   and so on. No manual splitting is needed, though panes can be resized and rearranged later.
-- **Colour by project.** Terminals whose working directory is in the same git repository share a colour, taken
+- **Colour by project.** Panes whose working directory is in the same git repository share a colour, taken
   from the project tints in the brand palette. You can tell ten agents across three repositories apart at a glance.
 - **Focus you can see.** The focused pane has a brick line on its top edge and a solid brick cursor; the others
   have an outlined cursor and dim slightly.
