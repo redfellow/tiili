@@ -81,6 +81,13 @@ describe("Tauri backend", () => {
     await expect(tauriBackend().installedShells()).resolves.toEqual(installed);
     expect(invoke.mock.calls).toEqual([["shells_installed"]]);
   });
+
+  it("A wrong shell path is flagged: the check goes to shells_check with the typed path", async () => {
+    invoke.mockClear();
+    invoke.mockResolvedValueOnce("missing");
+    await expect(tauriBackend().checkShell("/opt/nu")).resolves.toBe("missing");
+    expect(invoke.mock.calls).toEqual([["shells_check", { path: "/opt/nu" }]]);
+  });
 });
 
 describe("Tauri backend pane control", () => {
@@ -226,6 +233,24 @@ describe("Tauri backend session: each call reaches its core command", () => {
   it.each(cases)("%s", async (_name, call, command, args) => {
     invoke.mockClear();
     invoke.mockResolvedValueOnce({ command: null, program: null });
+    await call(tauriBackend());
+    const [called, passed] = invoke.mock.calls[0];
+    expect(called).toBe(command);
+    if (args) expect(passed).toMatchObject(args);
+  });
+});
+
+describe("Tauri backend closing: each call reaches its core command", () => {
+  const cases: [string, (backend: Backend) => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
+    ["what keeps panes busy is asked", (b) => b.closing!.busy([2, 5]), "pty_busy", { ids: [2, 5] }],
+    ["what keeps every window busy is asked", (b) => b.closing!.busyEverywhere(), "pty_busy_everywhere", undefined],
+    ["the window says it answers before closing", (b) => b.closing!.listen(), "close_guard_listen", undefined],
+    ["the window may close", (b) => b.closing!.confirmed("window"), "close_confirmed", { kind: "window" }],
+    ["the app may quit", (b) => b.closing!.confirmed("app"), "close_confirmed", { kind: "app" }],
+  ];
+  it.each(cases)("%s", async (_name, call, command, args) => {
+    invoke.mockClear();
+    invoke.mockResolvedValueOnce(undefined);
     await call(tauriBackend());
     const [called, passed] = invoke.mock.calls[0];
     expect(called).toBe(command);

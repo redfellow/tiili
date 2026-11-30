@@ -5,6 +5,7 @@ pub mod bridge;
 pub mod claude_hook;
 pub mod claude_skill;
 pub mod cli;
+mod close_guard;
 pub mod command;
 pub mod control;
 mod control_app;
@@ -52,10 +53,43 @@ pub const PTY_EXIT_EVENT: &str = "pty-exit";
 /// Event sent when an Edit menu item is chosen; its payload is `copy`, `paste`, `selectAll`, `find`, `findNext` or
 /// `findPrevious`.
 pub const CLIPBOARD_EVENT: &str = "clipboard";
-/// Event sent when a pane menu item is chosen; its payload is `new`, `close`, `moveToNewWindow` or `zen`.
+/// Event sent when a Shell or View menu item is chosen; its payload is one of [`PANE_MENU_IDS`].
 pub const PANE_EVENT: &str = "pane";
+/// The Shell and View menu items the frontend carries out on the focused window's panes, sent as [`PANE_EVENT`].
+#[cfg(target_os = "macos")]
+const PANE_MENU_IDS: &[&str] = &[
+    "new",
+    "close",
+    "heynote",
+    "moveToNewWindow",
+    "zen",
+    "tabNew",
+    "tabNext",
+    "tabPrevious",
+    "tabMoveNext",
+    "tabMovePrevious",
+    "focusLeft",
+    "focusRight",
+    "focusUp",
+    "focusDown",
+    "focusNext",
+    "focusPrevious",
+    "attentionNext",
+    "moveLeft",
+    "moveRight",
+    "moveUp",
+    "moveDown",
+    "resetLayout",
+    "minimize",
+    "restoreMinimized",
+    "zoomIn",
+    "zoomOut",
+    "zoomReset",
+];
 /// Event sent when the app menu's Settings… item is chosen.
 pub const OPEN_SETTINGS_EVENT: &str = "open-settings";
+/// Event sent when the Help menu's Keyboard Shortcuts item is chosen.
+pub const OPEN_SHORTCUTS_EVENT: &str = "open-shortcuts";
 /// Event sent when a shell's working directory or repository changes; its payload is a [`PaneCwdEvent`].
 pub const PANE_CWD_EVENT: &str = "pane-cwd";
 /// Event sent when what runs in a pane changes; its payload is a [`PaneCommandEvent`].
@@ -316,6 +350,12 @@ fn shells_installed() -> shells::InstalledShells {
     shells::installed_shells()
 }
 
+/// Why the shell path typed in Settings could not start a pane (see [`shells::check`]); `None` when it can.
+#[tauri::command]
+fn shells_check(path: String) -> Option<shells::ShellProblem> {
+    shells::check(&path).err()
+}
+
 /// Session `id`'s pane is leaving its window: its output is kept from now until `pty_attach`. The old terminal never
 /// acknowledges again, so the flow gate counts from zero: what is kept from now is acknowledged by the new window.
 #[tauri::command]
@@ -487,8 +527,20 @@ fn pty_cwd(sessions: State<'_, SessionRegistry>, id: SessionId) -> Result<Option
 #[cfg(target_os = "macos")]
 const QUIT_ID: &str = "quit";
 
-/// macOS menu bar: the app menu with Settings…, a Shell menu for panes and an Edit menu, whose items the
-/// frontend carries out. The Shell menu's Move to Window ▸ submenu is kept in [`MoveMenu`].
+/// The web page each of the Help menu's link items opens.
+#[cfg(target_os = "macos")]
+fn help_url(id: &str) -> Option<&'static str> {
+    match id {
+        "helpWebsite" => Some("https://redfellow.github.io/tiili/"),
+        "helpReleases" => Some("https://github.com/redfellow/tiili/releases"),
+        _ => None,
+    }
+}
+
+/// macOS menu bar: the app menu with Settings…, a Shell menu for panes (open, close, focus, move, minimize, tabs), an
+/// Edit menu, a View menu (Zen, text size, Reset Layout), the Window menu and a Help menu (Keyboard Shortcuts, the
+/// website and the release notes), whose items the frontend carries out. The Shell menu's Move to Window ▸ submenu is
+/// kept in [`MoveMenu`].
 #[cfg(target_os = "macos")]
 fn macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
@@ -519,6 +571,28 @@ fn macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     if let Ok(mut kept) = app.state::<MoveMenu>().0.lock() {
         *kept = Some(move_menu.clone());
     }
+    let move_pane_menu = SubmenuBuilder::new(app, "Move Pane")
+        .item(
+            &MenuItemBuilder::with_id("moveLeft", "Left")
+                .accelerator("Ctrl+Cmd+ArrowLeft")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("moveRight", "Right")
+                .accelerator("Ctrl+Cmd+ArrowRight")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("moveUp", "Up")
+                .accelerator("Ctrl+Cmd+ArrowUp")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("moveDown", "Down")
+                .accelerator("Ctrl+Cmd+ArrowDown")
+                .build(app)?,
+        )
+        .build()?;
     let shell_menu = SubmenuBuilder::new(app, "Shell")
         .item(
             &MenuItemBuilder::with_id(windows::NEW_WINDOW_EVENT, "New Window")
@@ -533,13 +607,62 @@ fn macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .item(&move_menu)
         .separator()
         .item(
-            &MenuItemBuilder::with_id("new", "New Terminal")
+            &MenuItemBuilder::with_id("new", "New Pane")
                 .accelerator("Cmd+T")
                 .build(app)?,
         )
         .item(
-            &MenuItemBuilder::with_id("close", "Close Terminal")
+            &MenuItemBuilder::with_id("close", "Close Pane")
                 .accelerator("Cmd+W")
+                .build(app)?,
+        )
+        .item(&MenuItemBuilder::with_id("heynote", "Open Heynote").build(app)?)
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("focusLeft", "Focus Pane on the Left")
+                .accelerator("Alt+Cmd+ArrowLeft")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusRight", "Focus Pane on the Right")
+                .accelerator("Alt+Cmd+ArrowRight")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusUp", "Focus Pane Above")
+                .accelerator("Alt+Cmd+ArrowUp")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusDown", "Focus Pane Below")
+                .accelerator("Alt+Cmd+ArrowDown")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusNext", "Focus Next Pane")
+                .accelerator("Cmd+BracketRight")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("focusPrevious", "Focus Previous Pane")
+                .accelerator("Cmd+BracketLeft")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("attentionNext", "Focus the Pane That Needs You")
+                .accelerator("Cmd+J")
+                .build(app)?,
+        )
+        .separator()
+        .item(&move_pane_menu)
+        .item(
+            &MenuItemBuilder::with_id("minimize", "Minimize Pane")
+                .accelerator("Shift+Cmd+M")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("restoreMinimized", "Restore Last Minimized Pane")
+                .accelerator("Alt+Shift+Cmd+M")
                 .build(app)?,
         )
         .separator()
@@ -566,11 +689,6 @@ fn macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .item(
             &MenuItemBuilder::with_id("tabMovePrevious", "Move Pane to Previous Tab")
                 .accelerator("Ctrl+Shift+Cmd+BracketLeft")
-                .build(app)?,
-        )
-        .item(
-            &MenuItemBuilder::with_id("zen", "Zen Mode")
-                .accelerator("Shift+Cmd+Enter")
                 .build(app)?,
         )
         .build()?;
@@ -607,12 +725,60 @@ fn macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
                 .build(app)?,
         )
         .build()?;
+    // The page carries out the text size and Reset Layout keys itself and cancels them, so these items' accelerators
+    // only name the keys; choosing an item sends its event.
+    let view_menu = SubmenuBuilder::new(app, "View")
+        .item(
+            &MenuItemBuilder::with_id("zen", "Zen Mode")
+                .accelerator("Shift+Cmd+Enter")
+                .build(app)?,
+        )
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("zoomIn", "Larger Text")
+                .accelerator("Cmd+=")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("zoomOut", "Smaller Text")
+                .accelerator("Cmd+-")
+                .build(app)?,
+        )
+        .item(
+            &MenuItemBuilder::with_id("zoomReset", "Reset Text Size")
+                .accelerator("Cmd+0")
+                .build(app)?,
+        )
+        .separator()
+        .item(
+            &MenuItemBuilder::with_id("resetLayout", "Reset Layout")
+                .accelerator("Ctrl+Cmd+0")
+                .build(app)?,
+        )
+        .build()?;
     let window_menu = SubmenuBuilder::new(app, "Window")
         .item(&PredefinedMenuItem::minimize(app, None)?)
         .item(&PredefinedMenuItem::fullscreen(app, None)?)
         .build()?;
+    let help_menu = SubmenuBuilder::new(app, "Help")
+        .item(
+            &MenuItemBuilder::with_id("shortcuts", "Keyboard Shortcuts")
+                .accelerator("Cmd+Slash")
+                .build(app)?,
+        )
+        .separator()
+        .item(&MenuItemBuilder::with_id("helpWebsite", "tiili Website").build(app)?)
+        .item(&MenuItemBuilder::with_id("helpReleases", "Release Notes").build(app)?)
+        .build()?;
     MenuBuilder::new(app)
-        .items(&[&app_menu, &shell_menu, &edit_menu, &window_menu])
+        .items(&[
+            &app_menu,
+            &shell_menu,
+            &edit_menu,
+            &view_menu,
+            &window_menu,
+            &help_menu,
+        ])
         .build()
 }
 
@@ -660,6 +826,7 @@ pub fn run() {
         .manage(control_app::ControlState::default())
         .manage(control_app::PaneOrders::default())
         .manage(session_app::SessionState::default())
+        .manage(close_guard::CloseGuard::default())
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::ThemeChanged(_) => app_icon::apply(window.app_handle()),
             tauri::WindowEvent::Focused(true) => {
@@ -674,10 +841,18 @@ pub fn run() {
                 session_app::record_geometry(window);
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                session_app::close_requested(window, api);
+                // The frontend first says whether the window may close while its panes run something.
+                if close_guard::close_requested(window) {
+                    api.prevent_close();
+                } else {
+                    session_app::close_requested(window, api);
+                }
             }
             // Tauri quits once the last window is gone, on macOS too.
             tauri::WindowEvent::Destroyed => {
+                window
+                    .state::<close_guard::CloseGuard>()
+                    .forget(window.label());
                 session_app::window_destroyed(window.app_handle(), window.label());
                 window_destroyed(window.app_handle(), window.label());
             }
@@ -714,6 +889,13 @@ pub fn run() {
                         app.exit(0);
                         return;
                     }
+                    if let Some(url) = help_url(event.id().as_ref()) {
+                        use tauri_plugin_opener::OpenerExt;
+                        if let Err(error) = app.opener().open_url(url, None::<&str>) {
+                            eprintln!("tiili: could not open {url}: {error}");
+                        }
+                        return;
+                    }
                     let Some(label) = windows::focused_label(app) else {
                         return;
                     };
@@ -724,21 +906,12 @@ pub fn run() {
                         "copy" | "paste" | "selectAll" | "find" | "findNext" | "findPrevious"
                     ) {
                         let _ = app.emit_to(label, CLIPBOARD_EVENT, id);
-                    } else if matches!(
-                        id,
-                        "new"
-                            | "close"
-                            | "moveToNewWindow"
-                            | "zen"
-                            | "tabNew"
-                            | "tabNext"
-                            | "tabPrevious"
-                            | "tabMoveNext"
-                            | "tabMovePrevious"
-                    ) {
+                    } else if PANE_MENU_IDS.contains(&id) {
                         let _ = app.emit_to(label, PANE_EVENT, id);
                     } else if id == "settings" {
                         let _ = app.emit_to(label, OPEN_SETTINGS_EVENT, ());
+                    } else if id == "shortcuts" {
+                        let _ = app.emit_to(label, OPEN_SHORTCUTS_EVENT, ());
                     } else if id == windows::NEW_WINDOW_EVENT {
                         let _ = app.emit_to(label, windows::NEW_WINDOW_EVENT, ());
                     } else if let Some(target) = id.strip_prefix(MOVE_TO_WINDOW_ID) {
@@ -758,9 +931,14 @@ pub fn run() {
             pty_ack,
             pty_cwd,
             pty_running,
+            close_guard::pty_busy,
+            close_guard::pty_busy_everywhere,
+            close_guard::close_guard_listen,
+            close_guard::close_confirmed,
             pty_set_prompt,
             pty_set_highlight,
             shells_installed,
+            shells_check,
             settings::settings_load,
             settings::settings_save,
             settings::settings_open,
@@ -802,8 +980,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tiili")
         .run(|app, event| match event {
-            tauri::RunEvent::ExitRequested { api, .. } => {
-                if session_app::exit_requested(app) {
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                // A window's frontend first says whether tiili may quit while panes run something.
+                if close_guard::exit_requested(app, code) || session_app::exit_requested(app) {
                     api.prevent_exit();
                 }
             }
@@ -813,4 +992,33 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn help_links_open_the_site_and_the_releases() {
+        assert_eq!(
+            help_url("helpWebsite"),
+            Some("https://redfellow.github.io/tiili/")
+        );
+        assert_eq!(
+            help_url("helpReleases"),
+            Some("https://github.com/redfellow/tiili/releases")
+        );
+        assert_eq!(help_url("shortcuts"), None);
+    }
+
+    #[test]
+    fn every_pane_menu_id_is_one_the_frontend_handles() {
+        let frontend = include_str!("../../src/backend.ts");
+        for id in PANE_MENU_IDS {
+            assert!(
+                frontend.contains(&format!("\"{id}\"")),
+                "{id} is not in src/backend.ts"
+            );
+        }
+    }
 }

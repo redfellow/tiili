@@ -1,6 +1,9 @@
 import { AttentionGate, type AttentionMark, type AttentionSignal, requestedSignal } from "./attention";
 import type {
   Backend,
+  BusyEverywhere,
+  FocusMenuId,
+  LayoutMenuId,
   MenuItem,
   MovePayload,
   PaneLaunch,
@@ -10,30 +13,36 @@ import type {
   SessionId,
   TabMenuId,
   TabMovePayload,
+  ZoomMenuId,
 } from "./backend";
 import { attachClipboardMenus, handleClipboardKey } from "./clipboard";
-import { confirmCloseTab } from "./closeTabDialog";
+import { confirmClose } from "./closeDialog";
+import { asksBeforeClose, closeWording, type CloseKind } from "./closeGuard";
 import {
   attentionShortcut,
   FIND_MENU_ITEMS,
   findAction,
+  focusAction,
+  indexHintKey,
   layoutAction,
   lineEditInput,
   minimizeAction,
   paneAction,
   settingsShortcut,
+  shortcutsShortcut,
   tabAction,
   zenAction,
   wheelZoom,
   zoomAction,
   type FindAction,
+  type FocusAction,
   type LayoutAction,
   type PaneAction,
   type Platform,
   type TabAction,
   type ZoomAction,
 } from "./keymap";
-import { move, reset, setMode, type PaneId } from "./layout/model";
+import { focusNeighbour, move, reset, setMode, type PaneId } from "./layout/model";
 import { EXIT_HOLD_MS, prefersReducedMotion } from "./layout/motion";
 import { openHeynote } from "./heynotePane";
 import { badgeLabel, badgeState, bringBack, restoreIndex, type MinimizedState } from "./minimized";
@@ -43,9 +52,11 @@ import {
   createPaneChip,
   PANE_COMMAND_EVENT,
   PANE_CWD_EVENT,
+  paneIndexLabel,
   placeLabel,
   showPaneAttention,
   showPaneChip,
+  showPaneIndex,
   type PaneCommand,
   type PaneCwd,
 } from "./paneChip";
@@ -58,8 +69,10 @@ import {
   type SavedTab,
   type TabRestore,
 } from "./session";
-import { ctrlCCopies, ctrlVPastes, type Settings } from "./settings";
+import { ctrlCCopies, ctrlVPastes, type ConfirmClose, type Settings } from "./settings";
 import { zoomedSize } from "./responsive";
+import { menuChord } from "./shortcutSheet";
+import type { ShortcutAction } from "./shortcuts";
 import { give, Tab, type Pane, type TabHooks } from "./tab";
 import {
   badgeCount,
@@ -73,11 +86,37 @@ import {
 } from "./tabs";
 import { applyFont, openTerminal, refreshTheme, type AdoptedSession, type PaneTerminal } from "./terminal";
 import { paneTint } from "./tints";
+import { clipboardFailureMessage, errorText, showError } from "./toast";
 import { menuEntries, tabMenuEntries } from "./windowMenu";
 import { windowTitle } from "./windowTitle";
 
 /** Changes settle this long before the window tells the app its state for the next launch. */
 const SAVE_SETTLE_MS = 500;
+/** How long the focus-by-number key (⌘, or Alt on Windows and Linux) is held alone before the panes show their numbers. */
+const INDEX_HINT_MS = 300;
+/** The focus action each of the macOS Shell menu's focus items carries out. */
+const FOCUS_MENU_ACTIONS: Readonly<Record<FocusMenuId, FocusAction>> = {
+  focusLeft: { towards: "left" },
+  focusRight: { towards: "right" },
+  focusUp: { towards: "up" },
+  focusDown: { towards: "down" },
+  focusNext: "next",
+  focusPrevious: "previous",
+};
+/** The layout action each of the macOS Shell menu's Move Pane ▸ items and the View menu's Reset Layout carries out. */
+const LAYOUT_MENU_ACTIONS: Readonly<Record<LayoutMenuId, LayoutAction>> = {
+  moveLeft: { move: "left" },
+  moveRight: { move: "right" },
+  moveUp: { move: "up" },
+  moveDown: { move: "down" },
+  resetLayout: "reset",
+};
+/** The zoom action each of the macOS View menu's text size items carries out. */
+const ZOOM_MENU_ACTIONS: Readonly<Record<ZoomMenuId, ZoomAction>> = {
+  zoomIn: "in",
+  zoomOut: "out",
+  zoomReset: "reset",
+};
 /** The tab action each of the macOS Shell menu's tab items carries out. */
 const TAB_MENU_ACTIONS: Partial<Record<TabMenuId, TabAction>> = {
   tabNew: "new",
@@ -89,6 +128,10 @@ const TAB_MENU_ACTIONS: Partial<Record<TabMenuId, TabAction>> = {
 
 /** The attribute naming a tab strip entry's tab index, where a pane's grab strip can be dropped. */
 const TAB_INDEX = "data-tab-index";
+
+/** What a failed close and a failed move to another window say, from wherever they were asked for. */
+const CLOSE_FAILED = "Couldn't close the pane.";
+const MOVE_FAILED = "Couldn't move the pane to the other window.";
 
 /** The answer to a `tiili minimize` of its tab's only visible pane, which the app reads as that error code. */
 const LAST_VISIBLE_PANE = "last_visible_pane";
@@ -166,6 +209,10 @@ export class Panes {
   private readonly commands = new Map<number, string>();
   /** The window name last told to the app, so an unchanged one is not sent again. */
   private reportedName = "";
+  /** Waits for the focus-by-number key to be held long enough to show the pane numbers. */
+  private hintTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the shown tab's panes show their numbers in their chips. */
+  private hintsShown = false;
   /** Touchpad pixels of a Ctrl+wheel zoom not yet enough for a step (see `wheelZoom`). */
   private wheelCarried = 0;
   /** The window title last set, so an unchanged one is not set again. */
@@ -194,9 +241,12 @@ export class Panes {
     private readonly settings: () => Settings,
     private readonly openSettings: () => void,
     private readonly saveZenWidth: (columns: number) => Promise<void>,
+    private readonly saveConfirmClose: (value: ConfirmClose) => Promise<void>,
+    private readonly openShortcuts: () => void,
   ) {
     this.tabHooks = {
       rendered: () => {
+        if (this.hintsShown) this.paintIndexHints();
         this.reportOrder();
         this.updateStrip();
         this.scheduleSave();
@@ -206,7 +256,7 @@ export class Panes {
       marked: (session) => this.marks.has(session),
       savedZenColumns: () => this.settings().zen.width,
       zenResized: (columns) => {
-        this.saveZenColumns(columns).catch((error: unknown) => this.report(error));
+        this.saveZenColumns(columns).catch((error: unknown) => this.report(error, "Couldn't save the Zen width."));
       },
     };
     this.tabs = [new Tab(root, settings().tiling.layout, this.tabHooks)];
@@ -225,9 +275,10 @@ export class Panes {
 
   /**
    * Sets up the panes in `root`, with the menus and shortcuts that act on them. Every pane is styled by
-   * `settings()`; the settings shortcut and the right-click menu's Settings… item call `openSettings`, and a Zen
-   * edge drag saves the new Zen width through `saveZenWidth`. Shells, clipboard, menus and the window come from
-   * `backend`.
+   * `settings()`; the settings shortcut and the right-click menu's Settings… item call `openSettings`, a Zen
+   * edge drag saves the new Zen width through `saveZenWidth`, and "Don't ask again" in the close dialog saves
+   * Confirm closing as never through `saveConfirmClose`. The Keyboard Shortcuts shortcut and menu item call
+   * `openShortcuts`, which opens the sheet or closes it. Shells, clipboard, menus and the window come from `backend`.
    */
   static async create(
     backend: Backend,
@@ -236,8 +287,12 @@ export class Panes {
     settings: () => Settings,
     openSettings: () => void,
     saveZenWidth: (columns: number) => Promise<void>,
+    saveConfirmClose: (value: ConfirmClose) => Promise<void>,
+    openShortcuts: () => void,
   ): Promise<Panes> {
-    const panes = new Panes(backend, root, platform, settings, openSettings, saveZenWidth);
+    const panes = new Panes(
+      backend, root, platform, settings, openSettings, saveZenWidth, saveConfirmClose, openShortcuts,
+    );
     await backend.onAppEvent(PANE_CWD_EVENT, (place) => panes.onCwd(place));
     await backend.onAppEvent(PANE_COMMAND_EVENT, (command) => panes.onCommand(command));
     if (backend.attention) {
@@ -251,29 +306,30 @@ export class Panes {
       backend,
       () => panes.current()?.terminal?.term,
       platform,
-      openSettings,
       (action) => {
+        const failed = (error: unknown) => showError(clipboardFailureMessage(action, error), error);
         // While the find bar's field has the keyboard, the Edit menu's Copy, Paste and Select All act on it.
         const find = panes.current()?.terminal?.find;
         if (find?.hasFocus()) {
-          find
-            .clipboard(action, () => backend.readClipboard(), (text) => backend.writeClipboard(text))
-            .catch((error: unknown) => console.error(error));
+          find.clipboard(action, () => backend.readClipboard(), (text) => backend.writeClipboard(text)).catch(failed);
           return true;
         }
         const note = panes.current()?.note;
-        note?.clipboard(action).catch((error: unknown) => console.error(error));
+        note?.clipboard(action).catch(failed);
         return note !== undefined;
       },
       () => panes.menuItems(),
       () => panes.current()?.terminal?.links,
     );
     if (backend.moves) {
-      const report = (error: unknown) => panes.report(error);
       // The Shell menu's Move to Window ▸ choice, sent to the focused window with the target's label.
-      await backend.onAppEvent("move-to-window", (label) => panes.movePane(label).catch(report));
+      await backend.onAppEvent("move-to-window", (label) =>
+        panes.movePane(label).catch((error: unknown) => panes.report(error, MOVE_FAILED)),
+      );
       // A pane another window sent to this one, already open.
-      await backend.onAppEvent("pane-arrive", ({ token }) => panes.arrive(token).catch(report));
+      await backend.onAppEvent("pane-arrive", ({ token }) =>
+        panes.arrive(token).catch((error: unknown) => panes.report(error, "Couldn't bring in the pane from the other window.")),
+      );
     }
     if (backend.paneControl) {
       const control = backend.paneControl;
@@ -306,19 +362,44 @@ export class Panes {
       });
       await backend.onAppEvent("pane-attention-request", (request) => panes.attentionRequested(request));
     }
+    if (backend.closing) {
+      const closing = backend.closing;
+      // Closing this window or quitting waits for this window's answer, asking first when something runs.
+      await backend.onAppEvent("close-confirm", (kind) => {
+        panes
+          .confirmAppClose(kind)
+          .then((close) => (close ? closing.confirmed(kind) : undefined))
+          .catch((error: unknown) => console.error(error));
+      });
+      await closing.listen();
+    }
     if (backend.session) {
       // The app is ending or this last window is closing: the latest state and scrollback are saved first.
       await backend.onAppEvent("session-flush", () => {
         panes.flush().catch((error: unknown) => console.error(error));
       });
     }
+    // Holding ⌘ (Alt on Windows and Linux) alone shows each pane's number; letting go, or leaving the window, hides them.
+    window.addEventListener("keydown", (event) => panes.onHintKey(event), true);
+    window.addEventListener("keyup", (event) => panes.onHintKey(event), true);
+    window.addEventListener("blur", () => panes.hideIndexHints());
     if (panes.viaMenu()) {
-      // ⌘T, ⌘W, ⌃⌘N and ⇧⌘↩ are Shell menu items on macOS, so the webview may never see those keys.
+      // ⌘T, ⌘W, ⌃⌘N, ⇧⌘↩ and the focus and minimize keys are Shell menu items on macOS, so the webview may never see
+      // those keys.
       await backend.onAppEvent("pane", (payload) => {
         const tab = TAB_MENU_ACTIONS[payload as TabMenuId];
+        const focus = FOCUS_MENU_ACTIONS[payload as FocusMenuId];
+        const layout = LAYOUT_MENU_ACTIONS[payload as LayoutMenuId];
+        const zoom = ZOOM_MENU_ACTIONS[payload as ZoomMenuId];
         if (payload === "zen") panes.toggleZen();
+        else if (payload === "minimize") panes.minimizeCurrent();
+        else if (payload === "restoreMinimized") panes.restoreLast();
+        else if (payload === "attentionNext") backend.attention?.next().catch(() => undefined);
         else if (tab) panes.actTab(tab);
-        else panes.act({ type: payload as "new" | "close" | "moveToNewWindow" });
+        else if (focus) panes.actFocus(focus);
+        else if (layout) panes.actLayout(layout);
+        else if (zoom) panes.zoomCurrent(zoom);
+        else panes.act({ type: payload as "new" | "close" | "moveToNewWindow" | "heynote" });
       });
       // The Shell menu's New Window (⌘N), sent to the focused window only.
       await backend.onAppEvent("new-window", () => panes.act({ type: "newWindow" }));
@@ -391,16 +472,87 @@ export class Panes {
     tab.relayout(action === "reset" ? reset(tab.layout) : move(tab.layout, pane.id, action.move));
   }
 
+  /**
+   * Focuses the pane on side `towards` of the focused one, by where the panes sit on screen, or the next or previous
+   * pane in grid order, wrapping. At the edge of the grid nothing changes. In Zen the pane that takes the focus is
+   * shown alone.
+   */
+  actFocus(action: FocusAction): void {
+    const tab = this.tab;
+    const pane = this.current();
+    if (!pane) return;
+    const id =
+      typeof action === "string"
+        ? tab.panes[stepIndex(tab.focused, tab.panes.length, action === "next" ? 1 : -1)]?.id
+        : focusNeighbour(tab.layout, pane.id, action.towards);
+    if (id === undefined || id === pane.id) return;
+    this.focus(tab.panes.findIndex((p) => p.id === id));
+  }
+
+  /** Minimizes the shown tab's focused pane, unless it is the tab's only visible pane. */
+  minimizeCurrent(): void {
+    const pane = this.current();
+    if (pane) this.minimize(pane);
+  }
+
+  /** Restores the pane minimized last, in its own tab, which is shown, with the focus; nothing when none is minimized. */
+  restoreLast(): void {
+    const entry = this.minimized[this.minimized.length - 1];
+    if (entry) this.restorePane(entry);
+  }
+
+  /**
+   * A key went down or up anywhere in the window: holding the focus-by-number key alone for INDEX_HINT_MS shows the
+   * shown tab's pane numbers in their chips, and letting it go hides them. Another key cancels a hold still waiting;
+   * once shown, the numbers stay while the key is held, following the panes as they move or close.
+   */
+  private onHintKey(event: KeyboardEvent): void {
+    const step = indexHintKey(event, this.platform, this.settings().behaviour.altFocusesPanes);
+    if (step === "hold") {
+      if (this.hintTimer !== undefined || this.hintsShown) return;
+      this.hintTimer = setTimeout(() => {
+        this.hintTimer = undefined;
+        this.hintsShown = true;
+        this.paintIndexHints();
+      }, INDEX_HINT_MS);
+    } else if (step === "release") {
+      this.hideIndexHints();
+    } else if (step === "other") {
+      clearTimeout(this.hintTimer);
+      this.hintTimer = undefined;
+      // ⌘1 or ⌘W may have changed the focus or the panes; the numbers follow once the key has acted.
+      if (this.hintsShown) requestAnimationFrame(() => this.hintsShown && this.paintIndexHints());
+    }
+  }
+
+  /** Takes the pane numbers away, and any hold still waiting to show them. */
+  private hideIndexHints(): void {
+    clearTimeout(this.hintTimer);
+    this.hintTimer = undefined;
+    if (!this.hintsShown) return;
+    this.hintsShown = false;
+    this.paintIndexHints();
+  }
+
+  /** Shows each of the shown tab's panes' numbers in its chip while `hintsShown`, and none on any other pane. */
+  private paintIndexHints(): void {
+    const shown = this.hintsShown ? this.tab.panes : [];
+    for (const pane of this.everyPane()) {
+      const index = shown.indexOf(pane);
+      showPaneIndex(pane.chip, index < 0 ? undefined : paneIndexLabel(index));
+    }
+  }
+
   /** Carries out a pane shortcut. Focusing a pane number that is not open in the shown tab does nothing. */
   act(action: PaneAction): void {
-    const report = (error: unknown) => this.report(error);
+    const report = (message: string) => (error: unknown) => this.report(error, message);
     const pane = this.current();
-    if (action.type === "new") this.open().catch(report);
-    else if (action.type === "heynote") this.openHeynote().catch(report);
+    if (action.type === "new") this.open().catch(report("Couldn't open a new pane."));
+    else if (action.type === "heynote") this.openHeynote().catch(report("Couldn't open a Heynote pane."));
     else if (action.type === "close") {
-      if (pane) this.close(pane).catch(report);
-    } else if (action.type === "newWindow") this.newWindow().catch(report);
-    else if (action.type === "moveToNewWindow") this.movePane(undefined).catch(report);
+      if (pane) this.requestClose(pane).catch(report(CLOSE_FAILED));
+    } else if (action.type === "newWindow") this.newWindow().catch(report("Couldn't open a new window."));
+    else if (action.type === "moveToNewWindow") this.movePane(undefined).catch(report(MOVE_FAILED));
     else this.focus(action.index);
   }
 
@@ -409,9 +561,8 @@ export class Panes {
    * pane moved to the next or previous tab, which does nothing past the first or last tab.
    */
   actTab(action: TabAction): void {
-    const report = (error: unknown) => this.report(error);
     const count = this.tabs.length;
-    if (action === "new") this.newTab().catch(report);
+    if (action === "new") this.newTab().catch((error: unknown) => this.report(error, "Couldn't open a new tab."));
     else if (action === "next" || action === "previous") this.showTab(stepIndex(this.shown, count, action === "next" ? 1 : -1));
     else {
       const target = neighbourIndex(this.shown, count, action === "moveNext" ? 1 : -1);
@@ -466,7 +617,7 @@ export class Panes {
   async badgeMenu(id: PaneId): Promise<MenuItem[]> {
     const entry = this.minimized.find((e) => e.pane.id === id);
     if (!entry) return [];
-    const report = (error: unknown) => this.report(error);
+    const report = (message: string) => (error: unknown) => this.report(error, message);
     const items: MenuItem[] = [
       { label: "Restore", action: () => this.restorePane(entry) },
       { label: "Peek", action: () => this.badges?.peek(id) },
@@ -484,11 +635,14 @@ export class Panes {
         label: "Move to Window",
         items: menuEntries(windows).map(({ label, text }) => ({
           label: text,
-          action: () => this.movePane(label, entry.pane).catch(report),
+          action: () => this.movePane(label, entry.pane).catch(report(MOVE_FAILED)),
         })),
       });
     }
-    items.push({ separator: true }, { label: "Close", action: () => this.close(entry.pane).catch(report) });
+    items.push(
+      { separator: true },
+      { label: "Close", action: () => this.requestClose(entry.pane).catch(report(CLOSE_FAILED)) },
+    );
     return items;
   }
 
@@ -602,29 +756,75 @@ export class Panes {
   async tabMenu(index: number, event: MouseEvent): Promise<void> {
     const tab = this.tabs[index];
     if (!tab) return;
-    const report = (error: unknown) => this.report(error);
+    const report = (message: string) => (error: unknown) => this.report(error, message);
     const items: MenuItem[] = [
       { label: "Rename…", action: () => this.strip?.rename(this.tabs.indexOf(tab)) },
       ...(this.backend.moves && this.tabs.length > 1
-        ? [{ label: "Pop Out", action: () => this.popOutTab(this.tabs.indexOf(tab)).catch(report) }]
+        ? [{
+          label: "Pop Out",
+          action: () => this.popOutTab(this.tabs.indexOf(tab)).catch(report("Couldn't move the tab to a new window.")),
+        }]
         : []),
       { separator: true },
-      { label: "Close Tab", action: () => this.closeTab(this.tabs.indexOf(tab)).catch(report) },
+      { label: "Close Tab", action: () => this.closeTab(this.tabs.indexOf(tab)).catch(report("Couldn't close the tab.")) },
     ];
     const show = await this.backend.contextMenu(items);
     await show(event);
   }
 
-  /** Closes tab `index` and its panes, asking first when it holds more than one. */
+  /**
+   * Closes tab `index` and its panes, asking first as Confirm closing says: by default when one of them runs
+   * something or it holds more than one.
+   */
   async closeTab(index: number): Promise<void> {
     const tab = this.tabs[index];
     if (!tab) return;
     const panes = [...tab.panes];
-    if (panes.length > 1 && !(await confirmCloseTab(panes.length))) {
-      this.focusCurrent();
-      return;
-    }
+    if (!(await this.mayClose("tab", panes))) return;
     await Promise.all(panes.map((pane) => this.close(pane)));
+  }
+
+  /** Closes `pane` as the user asked to, by shortcut, icon or menu, asking first as Confirm closing says. */
+  private async requestClose(pane: Pane): Promise<void> {
+    if (await this.mayClose("pane", [pane])) await this.close(pane);
+  }
+
+  /**
+   * Whether `panes` may close as a `kind` close: at once with Confirm closing set to never, else after asking
+   * when {@link asksBeforeClose} says so, naming what still runs in them. "Don't ask again" with Close sets the
+   * setting to never; Cancel gives the focused pane the keyboard back.
+   */
+  private async mayClose(kind: CloseKind, panes: Pane[], everywhere?: BusyEverywhere): Promise<boolean> {
+    const setting = this.settings().behaviour.confirmClose;
+    if (setting === "never") return true;
+    const busy = everywhere?.busy ?? (await this.busyIn(panes));
+    const ask = { kind, panes: everywhere?.open ?? panes.length, busy };
+    if (!asksBeforeClose(setting, ask)) return true;
+    const answer = await confirmClose(closeWording(ask));
+    if (answer.neverAsk) {
+      await this.saveConfirmClose("never").catch((error: unknown) =>
+        this.report(error, "Couldn't save \"Don't ask again\". Change Confirm closing in Settings."));
+    }
+    if (!answer.close) this.focusCurrent();
+    return answer.close;
+  }
+
+  /** What keeps each of `panes` that runs something busy; none where the backend cannot tell. */
+  private async busyIn(panes: Pane[]): Promise<string[]> {
+    const ids = panes.flatMap((pane) => (pane.session === undefined ? [] : [pane.session]));
+    if (!this.backend.closing || ids.length === 0) return [];
+    const names = await this.backend.closing.busy(ids).catch((): (string | null)[] => []);
+    return names.filter((name): name is string => name !== null);
+  }
+
+  /**
+   * The app asks whether this window may close (`window`), with every pane in it, or tiili may quit (`app`), with
+   * every window's: resolves true when it may, asking first as Confirm closing says.
+   */
+  private async confirmAppClose(kind: "window" | "app"): Promise<boolean> {
+    if (kind === "window") return this.mayClose("window", this.everyPane());
+    const everywhere = await this.backend.closing?.busyEverywhere().catch(() => undefined);
+    return this.mayClose("app", [], everywhere ?? { open: 1, busy: [] });
   }
 
   /** Takes empty tab `tab` out of the window, showing its neighbour when it was the shown one. The last tab stays. */
@@ -733,13 +933,28 @@ export class Panes {
     await this.backend.newWindow(await this.currentCwd());
   }
 
+  /** A right-click menu item carrying out `action`, shown with the platform's chord for `shortcut`. */
+  private menuItem(label: string, shortcut: ShortcutAction, action: () => void): MenuItem {
+    const accelerator = menuChord(shortcut, this.platform);
+    return { label, action, ...(accelerator ? { accelerator } : {}) };
+  }
+
   /**
-   * The right-click menu's move items: Move to Tab ▸ with the window's other tabs and New Tab, Move to New Window,
-   * and Move to Window ▸ when other windows are open.
+   * The right-click menu's items after Copy, Paste and Select All, each with its shortcut: Find…; New Pane, New Tab,
+   * Move to Tab ▸ (the window's other tabs and, when the tab has more than one pane, New Tab), Move to New Window and
+   * Move to Window ▸ (when other windows are open); Zen Mode and Minimize Pane when the tab has more than one pane;
+   * Settings… and Keyboard Shortcuts…; then Close Pane.
    */
   private async menuItems(): Promise<MenuItem[]> {
     const pane = this.current();
-    const items: MenuItem[] = [{ separator: true }];
+    const items: MenuItem[] = [
+      { separator: true },
+      this.menuItem("Find…", "find:find", () => this.find("find")),
+      { separator: true },
+      this.menuItem("New Pane", "pane:new", () => this.act({ type: "new" })),
+      this.menuItem("New Tab", "tab:new", () =>
+        this.newTab().catch((error: unknown) => this.report(error, "Couldn't open a new tab."))),
+    ];
     if (pane) {
       const labels = this.tabs.map((tab) => tabLabel(tab.name, tab.current()?.chip.textContent ?? ""));
       const others: MenuItem[] = tabMenuEntries(labels, this.shown).map(({ index, text }) => ({
@@ -753,18 +968,33 @@ export class Panes {
       if (others.length > 0) items.push({ label: "Move to Tab", items: others });
     }
     const moves = this.backend.moves;
-    if (!moves) return items.length > 1 ? items : [];
-    const windows = await moves.list().catch(() => []);
-    items.push({ label: "Move to New Window", action: () => this.act({ type: "moveToNewWindow" }) });
-    if (windows.length > 0) {
-      items.push({
-        label: "Move to Window",
-        items: menuEntries(windows).map(({ label, text }) => ({
-          label: text,
-          action: () => this.movePane(label).catch((error: unknown) => this.report(error)),
-        })),
-      });
+    if (moves) {
+      const windows = await moves.list().catch(() => []);
+      items.push(this.menuItem("Move to New Window", "pane:moveToNewWindow", () => this.act({ type: "moveToNewWindow" })));
+      if (windows.length > 0) {
+        items.push({
+          label: "Move to Window",
+          items: menuEntries(windows).map(({ label, text }) => ({
+            label: text,
+            action: () => this.movePane(label).catch((error: unknown) => this.report(error, MOVE_FAILED)),
+          })),
+        });
+      }
     }
+    if (pane && this.tab.panes.length > 1) {
+      const zen = this.tab.zen === pane.id ? "Leave Zen Mode" : "Zen Mode";
+      items.push(
+        { separator: true },
+        this.menuItem(zen, "zen", () => this.toggleZen()),
+        this.menuItem("Minimize Pane", "minimize:pane", () => this.minimizeCurrent()),
+      );
+    }
+    items.push(
+      { separator: true },
+      this.menuItem("Settings…", "settings", () => this.openSettings()),
+      this.menuItem("Keyboard Shortcuts…", "shortcuts", () => this.openShortcuts()),
+    );
+    if (pane) items.push({ separator: true }, this.menuItem("Close Pane", "pane:close", () => this.act({ type: "close" })));
     return items;
   }
 
@@ -991,11 +1221,14 @@ export class Panes {
     });
   }
 
-  /** Closes the pane `id` wherever it is, whichever pane has the focus, then refocuses the focused pane. */
+  /**
+   * Closes the pane `id` wherever it is, whichever pane has the focus, asking first as Confirm closing says,
+   * then refocuses the focused pane.
+   */
   private closeById(id: PaneId): void {
     const pane = this.everyPane().find((p) => p.id === id);
     if (!pane) return;
-    this.close(pane).catch((error: unknown) => this.report(error));
+    this.requestClose(pane).catch((error: unknown) => this.report(error, CLOSE_FAILED));
     this.focusCurrent();
   }
 
@@ -1125,10 +1358,10 @@ export class Panes {
       );
     }
     const results = await Promise.allSettled(opening);
-    // A pane whose shell could not start says so in its terminal; the others stay.
+    // A pane whose shell could not start says so in its own terminal; the others stay.
     this.focusTab(tab, Math.min(plan.focused, tab.panes.length - 1));
     const failed = results.find((result) => result.status === "rejected");
-    if (failed) this.report(failed.reason);
+    if (failed) this.report(failed.reason, "Some panes from the last session couldn't reopen.");
   }
 
   /** Focuses pane `index` of `tab`; the keyboard goes to it when the tab is shown. */
@@ -1240,7 +1473,7 @@ export class Panes {
   }
 
   /**
-   * Closes `pane`, shown or minimized, without asking. Focus moves to the pane that takes its place, else the one
+   * Closes `pane`, shown or minimized, without asking (see {@link requestClose}). Focus moves to the pane that takes its place, else the one
    * before. Closing a tab's last pane closes the tab; closing the window's last visible pane brings back the pane
    * minimized last, and closes the window when none is minimized.
    */
@@ -1343,7 +1576,7 @@ export class Panes {
   private onExit(pane: Pane, code: number): void {
     const entry = this.minimizedEntry(pane);
     if (!entry) {
-      this.close(pane).catch((error: unknown) => this.report(error));
+      this.close(pane).catch((error: unknown) => this.report(error, CLOSE_FAILED));
       return;
     }
     this.exits.set(pane, code);
@@ -1760,6 +1993,12 @@ export class Panes {
     return false;
   }
 
+  /** Zooms the focused pane's text, as the zoom keys do; nothing in a Heynote pane. */
+  zoomCurrent(action: ZoomAction): void {
+    const pane = this.current();
+    if (pane) this.zoom(pane, action);
+  }
+
   /**
    * Steps the focused terminal pane's zoom offset one pixel in or out, or back to 0, keeping its size within the
    * zoom range, then refits it so its shell gets the new size.
@@ -1776,21 +2015,31 @@ export class Panes {
     applyFont(terminal.term, settings, pane.zoom)
       // A larger or smaller font widens or narrows the Zen pane, once the new cells are laid out.
       .then(() => requestAnimationFrame(() => this.tabOf(pane)?.sizeZen()))
-      .catch((error: unknown) => this.report(error));
+      .catch((error: unknown) => this.report(error, "Couldn't change the text size."));
     this.scheduleSave();
   }
 
   /**
-   * Carries out a layout, tab, next-pane, settings, minimize, Zen, pane, zoom or find shortcut on keydown. Returns true when
+   * Carries out a layout, focus, tab, next-pane, settings, shortcuts sheet, minimize, Zen, pane, zoom or find shortcut on keydown. Returns true when
    * `event` is one of those keys, which then must not reach the pane's shell, its find bar's field or Heynote. Zoom and find
    * keys act only in terminal panes; in a Heynote pane they reach Heynote, whose own search the find keys open.
    */
   private shortcut(event: KeyboardEvent): boolean {
+    const altFocuses = this.settings().behaviour.altFocusesPanes;
     const layout = layoutAction(event, this.platform);
     if (layout) {
       if (event.type === "keydown") {
         event.preventDefault();
         this.actLayout(layout);
+      }
+      return true;
+    }
+    const focus = focusAction(event, this.platform, altFocuses);
+    if (focus) {
+      // In the macOS app ⌥⌘+arrow, ⌘] and ⌘[ come from the Shell menu; here those keys are only kept from the shell.
+      if (!this.viaMenu() && event.type === "keydown") {
+        event.preventDefault();
+        this.actFocus(focus);
       }
       return true;
     }
@@ -1820,12 +2069,22 @@ export class Panes {
       }
       return true;
     }
-    if (minimizeAction(event, this.platform)) {
-      // Nothing happens for the tab's only visible pane; the key never reaches the shell.
-      if (event.type === "keydown") {
+    if (shortcutsShortcut(event, this.platform)) {
+      // In the macOS app the Help menu's ⌘/ opens the sheet; here the key is only kept from the shell.
+      if (!this.viaMenu() && event.type === "keydown") {
         event.preventDefault();
-        const pane = this.current();
-        if (pane) this.minimize(pane);
+        this.openShortcuts();
+      }
+      return true;
+    }
+    const minimize = minimizeAction(event, this.platform);
+    if (minimize) {
+      // Nothing is minimized for the tab's only visible pane, nor restored with none minimized; the key never reaches
+      // the shell. In the macOS app ⇧⌘M and ⌥⇧⌘M come from the Shell menu; here they are only kept from the shell.
+      if (!this.viaMenu() && event.type === "keydown") {
+        event.preventDefault();
+        if (minimize === "minimize") this.minimizeCurrent();
+        else this.restoreLast();
       }
       return true;
     }
@@ -1837,7 +2096,7 @@ export class Panes {
       }
       return true;
     }
-    const action = paneAction(event, this.platform);
+    const action = paneAction(event, this.platform, altFocuses);
     if (action) {
       // In the macOS app ⌘T and ⌘W come from the Shell menu; here those keys are only kept from the shell.
       // Cancelling them would stop the menu: WKWebView hands a key to the menu bar only when the page leaves it.
@@ -1870,17 +2129,16 @@ export class Panes {
   }
 
   /**
-   * Shows `error`: in the focused pane's terminal, else the first pane's that has one, else the console. Only
-   * with no panes at all does it take the window's place.
+   * Shows `message`, what went wrong in plain words, as an error notice outside the panes, with `error` as its
+   * tooltip and in the console; never in a pane's terminal, where a full-screen program may be drawing. Only with no
+   * panes at all does it take the window's place.
    */
-  private report(error: unknown): void {
-    const panes = this.allPanes();
-    if (panes.length === 0) {
-      this.root.textContent = `tiili could not start the terminal: ${String(error)}`;
+  private report(error: unknown, message = "Something went wrong."): void {
+    if (this.allPanes().length === 0) {
+      console.error(error);
+      this.root.textContent = `tiili couldn't open a pane: ${errorText(error)}`;
       return;
     }
-    const term = this.current()?.terminal?.term ?? panes.find((pane) => pane.terminal)?.terminal?.term;
-    if (term) term.write(`\r\n${String(error)}\r\n`);
-    else console.error(error);
+    showError(message, error);
   }
 }

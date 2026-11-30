@@ -39,7 +39,7 @@ The user SHALL be able to swap two panes by dragging one pane's top edge onto an
 - **THEN** all rows and columns return to equal sizes
 
 ### Requirement: Re-flow keeps applicable manual sizes
-When a terminal opens or closes, the layout SHALL keep manual sizes for each axis whose track count is unchanged and reset only an axis whose track count changed.
+When a pane opens or closes, the layout SHALL keep manual sizes for each axis whose track count is unchanged and reset only an axis whose track count changed.
 
 #### Scenario: Same shape
 - **WHEN** a 2×2 grid with resized columns gains or loses a pane and stays 2×2

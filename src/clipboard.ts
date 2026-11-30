@@ -2,7 +2,9 @@ import type { Terminal } from "@xterm/xterm";
 import type { Backend, MenuItem } from "./backend";
 import { clipboardAction, FIND_MENU_ITEMS, type ClipboardAction, type KeyChord, type Platform } from "./keymap";
 import { revealLabel, type HoveredLink } from "./links";
+import { menuChord } from "./shortcutSheet";
 import type { PaneLinks } from "./terminalLinks";
+import { clipboardFailureMessage, showError } from "./toast";
 
 /**
  * Clipboard text made safe to paste: the bracketed-paste markers (`ESC[200~`, `ESC[201~`) are removed, so
@@ -41,16 +43,15 @@ function linkItems(
   links: PaneLinks,
   link: HoveredLink,
   platform: Platform,
-  say: (message: string) => void,
 ): MenuItem[] {
-  const copyFailed = (error: unknown) => say(`Copy failed: ${String(error)}`);
+  const copyFailed = (error: unknown) => showError(clipboardFailureMessage("copy", error), error);
   if (link.kind === "url") {
     return [
       { label: "Open Link", action: () => links.open(link) },
       { label: "Copy Link", action: () => void backend.writeClipboard(link.uri).catch(copyFailed) },
     ];
   }
-  const revealFailed = (error: unknown) => say(`Couldn't reveal ${link.abs}: ${String(error)}`);
+  const revealFailed = (error: unknown) => showError(`Couldn't show ${link.abs} in its folder.`, error);
   return [
     ...(link.revealOnly ? [] : [{ label: "Open", action: () => links.open(link) }]),
     { label: revealLabel(platform), action: () => void backend.revealPath(link.abs).catch(revealFailed) },
@@ -58,8 +59,9 @@ function linkItems(
   ];
 }
 
+/** Carries out a clipboard action, showing a failure as a notice outside the pane, never in its terminal. */
 function runReporting(backend: Backend, term: Terminal, action: ClipboardAction, clear = false): void {
-  run(backend, term, action, clear).catch((error: unknown) => term.write(`\r\nCopy or paste failed: ${String(error)}\r\n`));
+  run(backend, term, action, clear).catch((error: unknown) => showError(clipboardFailureMessage(action, error), error));
 }
 
 /**
@@ -89,7 +91,7 @@ export function handleClipboardKey(
 
 /**
  * Wires the native Edit menu (where the backend has one) and a right-click menu on every platform to
- * `target`, the focused pane's terminal. The right-click menu's Settings… item calls `openSettings`.
+ * `target`, the focused pane's terminal: Copy, Paste and Select All, each with its shortcut.
  * `elsewhere` gets each action first and returns true when it carried it out in a pane without a terminal.
  * `more` adds items after those; when given, the menu is built afresh each time it opens, so they can change.
  * `links` is the focused pane's links: right-clicking a hovered link puts its items (open, reveal, copy) first.
@@ -99,7 +101,6 @@ export async function attachClipboardMenus(
   backend: Backend,
   target: () => Terminal | undefined,
   platform: Platform,
-  openSettings: () => void,
   elsewhere: (action: ClipboardAction) => boolean = () => false,
   more?: () => Promise<MenuItem[]>,
   links: () => PaneLinks | undefined = () => undefined,
@@ -117,14 +118,17 @@ export async function attachClipboardMenus(
     });
   }
 
-  const items: MenuItem[] = [
-    { label: "Copy", action: () => act("copy") },
-    { label: "Paste", action: () => act("paste") },
-    { separator: true },
-    { label: "Settings…", action: () => openSettings() },
-  ];
-  const say = (message: string) => target()?.write(`\r\n${message}\r\n`);
-  const fail = (error: unknown) => say(`Copy or paste failed: ${String(error)}`);
+  const items: MenuItem[] = (
+    [
+      ["Copy", "copy"],
+      ["Paste", "paste"],
+      ["Select All", "selectAll"],
+    ] as const
+  ).map(([label, action]) => {
+    const accelerator = menuChord(`clipboard:${action}`, platform);
+    return { label, action: () => act(action), ...(accelerator ? { accelerator } : {}) };
+  });
+  const fail = (error: unknown) => showError("Couldn't open the menu.", error);
   const showStatic = more ? undefined : await backend.contextMenu(items);
   return (event) => {
     // The link is the one under the pointer as the menu opens, before anything waits.
@@ -137,7 +141,7 @@ export async function attachClipboardMenus(
     // Kept from the webview's own menu now: the items are built after a wait.
     event.preventDefault();
     (async () => {
-      const first: MenuItem[] = paneLinks && link ? [...linkItems(backend, paneLinks, link, platform, say), { separator: true }] : [];
+      const first: MenuItem[] = paneLinks && link ? [...linkItems(backend, paneLinks, link, platform), { separator: true }] : [];
       const showMenu = await backend.contextMenu([...first, ...items, ...(more ? await more() : [])]);
       await showMenu(event);
     })().catch(fail);

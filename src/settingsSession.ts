@@ -12,6 +12,11 @@ export interface SettingsSession {
   cancel(): Settings;
   /** Makes `written` the saved settings once it is in the settings file; the draft is left as it is. */
   commit(written: Settings): void;
+  /**
+   * Makes `next`, saved elsewhere, the saved settings, and keeps the user's unsaved edits on top of it (see
+   * {@link rebase}); returns the new draft.
+   */
+  adopt(next: Settings): Settings;
 }
 
 /** Whether two settings are equal by value. */
@@ -33,6 +38,26 @@ export function whileTyping(read: Settings, draft: Settings): Settings {
   return { ...read, behaviour: { ...read.behaviour, scrollback: draft.behaviour.scrollback } };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function rebaseValue(saved: unknown, draft: unknown, next: unknown): unknown {
+  if (isRecord(saved) && isRecord(draft) && isRecord(next)) {
+    return Object.fromEntries(Object.keys(next).map((key) => [key, rebaseValue(saved[key], draft[key], next[key])]));
+  }
+  return JSON.stringify(draft) === JSON.stringify(saved) ? next : draft;
+}
+
+/**
+ * The draft once settings saved elsewhere (`next`: an edge drag's Zen width, the splash's opt-out, another window's
+ * Save) replace `saved`: each setting the user changed in `draft` keeps the draft's value, and every other one takes
+ * `next`'s.
+ */
+export function rebase(saved: Settings, draft: Settings, next: Settings): Settings {
+  return rebaseValue(saved, draft, next) as Settings;
+}
+
 export function createSettingsSession(saved: Settings): SettingsSession {
   let baseline = saved;
   let draft = saved;
@@ -50,6 +75,11 @@ export function createSettingsSession(saved: Settings): SettingsSession {
     },
     commit(written) {
       baseline = written;
+    },
+    adopt(next) {
+      draft = rebase(baseline, draft, next);
+      baseline = next;
+      return draft;
     },
   };
 }

@@ -1,7 +1,7 @@
 # pane-tiling Specification
 
 ## Purpose
-Several terminal panes in the one tiili window, each with its own shell, laid out in an automatic grid that re-flows as terminals open and close, with shortcuts to open, close and move focus between panes; focus styling, PTY sizing and starting folders follow the pane.
+Several terminal panes in the one tiili window, each with its own shell, laid out in an automatic grid that re-flows as panes open and close, with shortcuts to open, close and move focus between panes; focus styling, PTY sizing and starting folders follow the pane.
 
 ## Requirements
 
@@ -36,14 +36,18 @@ Panes SHALL be laid out in a grid whose column count for n panes depends on the 
 - **THEN** the remaining 3 panes re-flow into the 3-pane layout
 
 ### Requirement: Pane shortcuts
-The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and Linux, close the focused pane with ⌘W / Ctrl+Shift+W, and focus pane N (1–9) of the shown tab with ⌘N on macOS and Alt+N on Windows and Linux. Clicking a pane SHALL focus it. Closing the last pane SHALL close the window.
+The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and Linux, close the focused pane with ⌘W / Ctrl+Shift+W, and focus pane N (1–9) of the shown tab with ⌘N on macOS and Alt+N on Windows and Linux. The digit SHALL be read from the physical key, so layouts that type digits with Shift (AZERTY) work too. Clicking a pane SHALL focus it. Closing the last pane SHALL close the window.
 
 #### Scenario: Open and close
-- **WHEN** the user presses the platform's new-terminal shortcut, then the close shortcut
+- **WHEN** the user presses the platform's new-pane shortcut, then the close shortcut
 - **THEN** a new focused pane appears, and then it closes and the layout re-flows
 
 #### Scenario: Focus by number
 - **WHEN** three panes are open and the user presses ⌘2 (Alt+2 on Windows and Linux)
+- **THEN** the second pane gets focus and the key is not sent to any shell
+
+#### Scenario: Focus by number on AZERTY
+- **WHEN** three panes are open on a French AZERTY keyboard and the user presses ⌘ with the 2 key, which types é
 - **THEN** the second pane gets focus and the key is not sent to any shell
 
 #### Scenario: Focus by number in a tab
@@ -53,6 +57,39 @@ The app SHALL open a new pane with ⌘T on macOS and Ctrl+Shift+T on Windows and
 #### Scenario: Last pane closed
 - **WHEN** one pane is open and the user presses the close shortcut
 - **THEN** the window closes
+
+### Requirement: Focus by direction
+⌥⌘+arrow on macOS and Alt+arrow on Windows and Linux (not Ctrl+Alt+arrow, a workspace key in GNOME, Cinnamon and Xfce) SHALL focus the pane on that side of the focused one, by where the panes sit on screen: of the panes wholly on that side, one sharing rows or columns with the focused pane SHALL win, then the closest, then the nearest by centre, then the first in grid order. At the edge nothing SHALL change. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
+
+#### Scenario: Focus by direction
+- **WHEN** four panes are open in a 2×2 grid, pane 1 has the focus and the user presses ⌥⌘→ (Alt+→ on Windows and Linux)
+- **THEN** pane 2 gets focus and the shell receives nothing
+
+#### Scenario: Short last row
+- **WHEN** five panes are open, three over two, pane 5 (the right half of the last row) has the focus and the user presses ⌥⌘↑
+- **THEN** pane 3, whose centre is nearest, gets focus
+
+#### Scenario: Edge of the grid
+- **WHEN** the focused pane is in the leftmost column and the user presses ⌥⌘←
+- **THEN** the focus stays and the shell receives nothing
+
+### Requirement: Next and previous pane
+⌘] and ⌘[ on macOS and Ctrl+Shift+] and Ctrl+Shift+[ on Windows and Linux SHALL focus the next and previous pane of the shown tab in grid order, wrapping at either end. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
+
+#### Scenario: Next and previous pane
+- **WHEN** three panes are open, the third has the focus and the user presses ⌘]
+- **THEN** the first pane gets focus
+
+### Requirement: Pane numbers while the focus key is held
+Holding ⌘ on macOS, or Alt on Windows and Linux, alone for 300 ms SHALL show each of the shown tab's first nine panes' numbers first in their chips. Releasing the key or leaving the window SHALL hide them; another key pressed before then SHALL keep them from showing. With the "Alt+1–9 and Alt+arrows focus panes" setting off, Alt SHALL not show them.
+
+#### Scenario: Pane numbers
+- **WHEN** three panes are open and the user holds ⌘ for half a second
+- **THEN** their chips show 1, 2 and 3, and they go once ⌘ is released
+
+#### Scenario: Quick shortcut
+- **WHEN** the user presses ⌘2 at once
+- **THEN** the second pane gets focus and no numbers show
 
 ### Requirement: PTY size follows the pane
 Each pane SHALL send its own rows and columns to its pseudo-terminal when the layout or window size changes, sending at most one resize per pane after resizing settles and none when the size is unchanged.
@@ -156,7 +193,7 @@ tiili SHALL open a new window with ⌘N on macOS and Ctrl+Shift+N on Windows and
 - **THEN** a pane opens only in the focused window
 
 ### Requirement: Closing a window
-Closing a window, by its close button or by closing its last pane, SHALL end that window's shells and close only that window. When the last window closes, tiili SHALL quit, on macOS too.
+Closing a window, by its close button or by closing its last pane, SHALL end that window's shells and close only that window; its close button SHALL first ask as Confirm closing says. When the last window closes, tiili SHALL quit, on macOS too.
 
 #### Scenario: Close one of two windows
 - **WHEN** two windows are open and the user closes one
@@ -330,40 +367,105 @@ A window SHALL hold one or more tabs and show one. Each tab SHALL have its own g
 - **THEN** the output is in the pane when the tab is shown, and the shell never got a tiny size
 
 ### Requirement: Tab lifecycle
-A new tab SHALL open beside the shown tab with one pane in the focused pane's folder and be shown. Closing a tab's last pane SHALL close the tab; closing a window's last tab SHALL close the window.
+A new tab SHALL open beside the shown tab with one pane in the focused pane's folder and be shown. The pane's right-click menu SHALL offer New Tab, which opens one, whatever the number of panes. Closing a tab's last pane SHALL close the tab; closing a window's last tab SHALL close the window.
 
 #### Scenario: Last pane of a tab
 - **WHEN** a window has two tabs and the user closes the only pane of the shown tab
 - **THEN** that tab closes and the other tab is shown
 
+#### Scenario: New Tab from a one-pane tab
+- **WHEN** a window has one tab with one pane and the user chooses New Tab from the pane's right-click menu
+- **THEN** a new tab opens beside it with a fresh pane and is shown, and the first tab keeps its pane
+
 ### Requirement: Tab shortcuts
-New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
+New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items. No key SHALL reach the shell.
 
 #### Scenario: Next tab
 - **WHEN** a Linux window has two tabs and the user presses Ctrl+PageDown on the second
 - **THEN** the first tab is shown and the shell receives nothing
+
+#### Scenario: Ctrl+Tab on Windows and Linux
+- **WHEN** a Windows window has two tabs and the user presses Ctrl+Tab on the first
+- **THEN** the second tab is shown and the shell receives nothing
 
 #### Scenario: Move pane to next tab
 - **WHEN** the user presses ⌃⇧⌘] in a pane of the first of two tabs
 - **THEN** the pane moves last into the second tab's grid, that tab is shown and the pane is focused
 
 ### Requirement: Move a pane to another tab
-The pane's right-click menu SHALL offer Move to Tab ▸, listing the window's other tabs and New Tab. Dragging a pane's grab strip onto a tab in the strip SHALL move it there. A moved pane SHALL keep its shell and scrollback, join the target grid last, and that tab SHALL be shown with the pane focused.
+The pane's right-click menu SHALL offer Move to Tab ▸, listing the window's other tabs and, when the pane's tab has more than one pane, New Tab. Dragging a pane's grab strip onto a tab in the strip SHALL move it there. A moved pane SHALL keep its shell and scrollback, join the target grid last, and that tab SHALL be shown with the pane focused.
 
 #### Scenario: Move to New Tab
 - **WHEN** a tab has two panes and the user chooses Move to Tab ▸ New Tab on one
 - **THEN** a new tab holds that pane alone and the old tab keeps the other
 
 ### Requirement: Pane close icon
-Each pane's title row SHALL have a close icon right of the Zen icon, shown only while the pointer is over the pane, hidden with one pane, with tooltip "Close pane" and the platform's close shortcut. Clicking it SHALL close that pane, whichever pane has focus, and the layout SHALL re-flow.
+Each pane's title row SHALL have a close icon at its right end, set apart from the Minimize and Zen icons by a 12 px gap and at least 20 × 18 px, shown only while the pointer is over the pane, hidden with one pane, with tooltip "Close pane" and the platform's close shortcut. Clicking it SHALL close that pane, asking first as Confirm closing says, whichever pane has focus, and the layout SHALL re-flow.
 
 #### Scenario: Close on hover
 - **WHEN** two panes are open and the pointer is over the first
 - **THEN** the first pane shows the close icon and the second does not
 
 #### Scenario: Closes the clicked pane
-- **WHEN** pane 2 has focus and the user clicks pane 1's close icon
+- **WHEN** pane 2 has focus and the user clicks pane 1's close icon while pane 1 is at its prompt
 - **THEN** pane 1 closes and pane 2 keeps the focus
+
+#### Scenario: Apart from Zen
+- **WHEN** the pointer is over a pane of two
+- **THEN** a 12 px gap separates its close icon from its Zen icon
+
+### Requirement: Confirm closing
+Closing a pane (the close shortcut, its close icon or its badge's Close), a tab (Close Tab or its ✕), a window (its close button) or quitting tiili (⌘Q on macOS) SHALL ask first as the "Confirm closing" setting says: When busy (the default) when one of the panes that close is busy, and for a tab of more than one pane; Always whenever a pane closes with it; Never not at all. Closes tiili makes itself SHALL never ask.
+
+#### Scenario: Close a pane running a build
+- **WHEN** `npm run build` runs in the focused pane and the user presses the close shortcut
+- **THEN** a dialog says "npm run build is still running in this pane." with Cancel focused, and the pane closes only after Close
+
+#### Scenario: Idle pane closes at once
+- **WHEN** the focused pane is at its shell's prompt and the user presses the close shortcut
+- **THEN** the pane closes without asking
+
+#### Scenario: Escape cancels
+- **WHEN** the close dialog shows and the user presses Escape
+- **THEN** the dialog closes, the pane stays and the focused pane has the keyboard
+
+#### Scenario: Don't ask again
+- **WHEN** the user ticks "Don't ask again" and chooses Close
+- **THEN** the pane closes and Confirm closing is saved as Never, so the next close does not ask
+
+#### Scenario: Close a window with an agent running
+- **WHEN** `claude` runs in one pane of a window and the user clicks the window's close button
+- **THEN** a dialog says "claude is still running in this window." and the window closes only after Close Window
+
+#### Scenario: Quit with a server running
+- **WHEN** `npm run dev` runs in a pane of any window and the user presses ⌘Q
+- **THEN** the focused window comes forward with "Quit tiili?" naming `npm run dev`, and tiili quits only after Quit
+
+#### Scenario: tiili's own closes
+- **WHEN** a busy pane is closed by `tiili close`, moved to another window, or its window closes because its last pane went
+- **THEN** nothing asks
+
+#### Scenario: Never asks
+- **WHEN** Confirm closing is Never and the user closes a tab whose two panes run builds
+- **THEN** the tab closes without asking
+
+### Requirement: Busy panes
+A pane SHALL be busy while a program other than its shell runs in it, coding agents included: on macOS and Linux while a process group other than the shell's is in front of its terminal; on Windows while its shell's integration reports a command line or a program its shell started still runs. A pane started with a program of its own (`tiili open -- claude`) SHALL be busy while that program runs. A busy pane SHALL be named by the command line its shell reported, else by its program's name.
+
+#### Scenario: Back at the prompt
+- **WHEN** `sleep 30` runs in a pane and the user interrupts it
+- **THEN** the pane is no longer busy
+
+#### Scenario: Agent pane
+- **WHEN** a pane was opened with `tiili open -- claude`
+- **THEN** it is busy, named `claude`, until claude exits
+
+### Requirement: Close dialog
+The question before closing SHALL be one dialog titled for what closes ("Close this pane?", "Close this tab?", "Close this window?", "Quit tiili?"). It SHALL name what runs and say which panes and shells end. It SHALL have Cancel, which has the focus and which Escape chooses, a Close button named for what closes, and a "Don't ask again" box that, with Close, sets Confirm closing to Never. Cancel SHALL leave everything open.
+
+#### Scenario: Several programs
+- **WHEN** `make` and `npm run dev` run in a window's panes and the user closes it
+- **THEN** the dialog says "make and npm run dev are still running in this window."
 
 #### Scenario: One pane
 - **WHEN** only one pane is open

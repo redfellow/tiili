@@ -62,6 +62,8 @@ pub fn relaunch_after_update(app: AppHandle) {
             .process_group(0)
             .spawn();
         if spawned.is_ok() {
+            // The user chose to restart now: quitting does not ask about running programs.
+            tauri::Manager::state::<crate::close_guard::CloseGuard>(&app).allow_quit();
             app.exit(0);
             return;
         }

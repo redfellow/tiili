@@ -6,11 +6,15 @@ Copy and paste between the tiili terminal and the system clipboard with each pla
 ## Requirements
 
 ### Requirement: Platform copy and paste shortcuts
-The app SHALL copy the terminal selection and paste clipboard text with platform shortcuts: ⌘C, ⌘V and ⌘A (Select All) through an Edit menu on macOS; Ctrl+Shift+C and Ctrl+Shift+V on Windows and Linux. The macOS Edit menu SHALL also have Find… (⌘F), Find Next (⌘G) and Find Previous (⇧⌘G) acting on the focused pane.
+The app SHALL copy the terminal selection and paste clipboard text with platform shortcuts: ⌘C, ⌘V and ⌘A (Select All) through an Edit menu on macOS; Ctrl+Shift+C, Ctrl+Shift+V and Ctrl+Shift+A (Select All, the whole terminal buffer) on Windows and Linux, where plain Ctrl+A stays the shell's start of line. The macOS Edit menu SHALL also have Find… (⌘F), Find Next (⌘G) and Find Previous (⇧⌘G) acting on the focused pane.
 
 #### Scenario: macOS Edit menu
 - **WHEN** the app runs on macOS
 - **THEN** the menu bar has an Edit menu with Copy (⌘C), Paste (⌘V) and Select All (⌘A) that act on the terminal, and Find… (⌘F), Find Next (⌘G) and Find Previous (⇧⌘G) that act on the focused pane
+
+#### Scenario: Select All
+- **WHEN** the user presses Ctrl+Shift+A in a terminal pane on Windows or Linux
+- **THEN** the whole terminal buffer is selected and the shell receives nothing
 
 #### Scenario: Windows and Linux shortcuts
 - **WHEN** the user presses Ctrl+Shift+C with text selected, or Ctrl+Shift+V, on Windows or Linux
@@ -50,11 +54,11 @@ On Windows and Linux a "Ctrl+C copies a selection" setting SHALL make plain Ctrl
 - **THEN** the shell receives the interrupt character
 
 ### Requirement: Right-click Copy and Paste
-Right-clicking the terminal SHALL offer Copy and Paste on all platforms. When the pointer is on a link, link items SHALL come first: Open Link and Copy Link (the target) for a URL or OSC 8 link; Open (absent for executables), Reveal in Finder / Show in Explorer / Show in Folder, and Copy Path (absolute) for a path.
+Right-clicking the terminal SHALL offer Copy, Paste and Select All, each with its shortcut, on all platforms (keyboard-shortcuts lists the rest of the menu). When the pointer is on a link, link items SHALL come first: Open Link and Copy Link (the target) for a URL or OSC 8 link; Open (absent for executables), Reveal in Finder / Show in Explorer / Show in Folder, and Copy Path (absolute) for a path.
 
 #### Scenario: Context menu
 - **WHEN** the user right-clicks the terminal
-- **THEN** a menu with Copy and Paste appears and each acts on the terminal
+- **THEN** a menu with Copy, Paste and Select All appears and each acts on the terminal
 
 #### Scenario: Context menu on a URL
 - **WHEN** the user right-clicks a hovered URL

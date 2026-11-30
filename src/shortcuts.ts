@@ -22,7 +22,7 @@ export interface Keys {
   chords: readonly ChordSpec[];
 }
 
-export type ShortcutGroup = "Panes" | "Tabs" | "Find" | "View and edit";
+export type ShortcutGroup = "Panes" | "Focus" | "Tabs" | "Layout" | "Clipboard and find" | "View" | "Window and app";
 
 /** The keymap's actions, tagged by the function that returns them, e.g. `pane:new` from `paneAction`. */
 export type ShortcutAction =
@@ -33,6 +33,10 @@ export type ShortcutAction =
   | "pane:moveToNewWindow"
   | "pane:heynote"
   | "minimize:pane"
+  | "minimize:restore"
+  | "focus:direction"
+  | "focus:next"
+  | "focus:previous"
   | "layout:move"
   | "layout:reset"
   | "attention:next"
@@ -51,7 +55,8 @@ export type ShortcutAction =
   | "zoom:out"
   | "zoom:reset"
   | "zen"
-  | "settings";
+  | "settings"
+  | "shortcuts";
 
 /**
  * One shortcut. `mac` is macOS, `other` Windows and Linux; null where the platform has no chord for it. An entry with
@@ -65,7 +70,16 @@ export interface Shortcut {
   other: Keys | null;
 }
 
-export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = ["Panes", "Tabs", "Find", "View and edit"];
+/** The groups in the order the docs and the Keyboard Shortcuts sheet show them, which is also the list's order. */
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
+  "Panes",
+  "Focus",
+  "Tabs",
+  "Layout",
+  "Clipboard and find",
+  "View",
+  "Window and app",
+];
 
 /** Parses `"ctrl+shift+KeyT"`: modifiers, then the key's code. */
 function chord(spec: string): ChordSpec {
@@ -87,36 +101,8 @@ function arrows(mods: string): string[] {
 }
 
 export const SHORTCUTS: readonly Shortcut[] = [
-  { action: "pane:new", group: "Panes", label: "New terminal", mac: on("{⌘T}", "meta+KeyT"), other: on("{Ctrl+Shift+T}", "ctrl+shift+KeyT") },
-  { action: "pane:close", group: "Panes", label: "Close terminal", mac: on("{⌘W}", "meta+KeyW"), other: on("{Ctrl+Shift+W}", "ctrl+shift+KeyW") },
-  {
-    action: "pane:focus",
-    group: "Panes",
-    label: "Focus terminal 1–9",
-    mac: on("{⌘1}–{⌘9}", ...digits("meta")),
-    other: on("{Alt+1}–{Alt+9}", ...digits("alt")),
-  },
-  {
-    action: "attention:next",
-    group: "Panes",
-    label: "Focus the terminal that needs you",
-    mac: on("{⌘J}", "meta+KeyJ"),
-    other: on("{Ctrl+Shift+J}", "ctrl+shift+KeyJ"),
-  },
-  {
-    action: "layout:move",
-    group: "Panes",
-    label: "Move pane",
-    mac: on("{⌃⌘} + arrow", ...arrows("ctrl+meta")),
-    other: on("{Ctrl+Alt+Shift} + arrow", ...arrows("ctrl+shift+alt")),
-  },
-  {
-    action: "layout:reset",
-    group: "Panes",
-    label: "Reset grid",
-    mac: on("{⌃⌘0}", "ctrl+meta+Digit0", "ctrl+meta+Numpad0"),
-    other: on("{Ctrl+Alt+Shift+0}", "ctrl+shift+alt+Digit0", "ctrl+shift+alt+Numpad0"),
-  },
+  { action: "pane:new", group: "Panes", label: "New pane", mac: on("{⌘T}", "meta+KeyT"), other: on("{Ctrl+Shift+T}", "ctrl+shift+KeyT") },
+  { action: "pane:close", group: "Panes", label: "Close pane", mac: on("{⌘W}", "meta+KeyW"), other: on("{Ctrl+Shift+W}", "ctrl+shift+KeyW") },
   {
     action: "minimize:pane",
     group: "Panes",
@@ -124,15 +110,50 @@ export const SHORTCUTS: readonly Shortcut[] = [
     mac: on("{⇧⌘M}", "shift+meta+KeyM"),
     other: on("{Ctrl+Shift+M}", "ctrl+shift+KeyM"),
   },
-  { action: "pane:newWindow", group: "Panes", label: "New window", mac: on("{⌘N}", "meta+KeyN"), other: on("{Ctrl+Shift+N}", "ctrl+shift+KeyN") },
   {
-    action: "pane:moveToNewWindow",
+    action: "minimize:restore",
     group: "Panes",
-    label: "Move pane to a new window",
-    mac: on("{⌃⌘N}", "ctrl+meta+KeyN"),
-    other: on("{Ctrl+Alt+Shift+N}", "ctrl+shift+alt+KeyN"),
+    label: "Restore the pane minimized last",
+    mac: on("{⌥⇧⌘M}", "alt+shift+meta+KeyM"),
+    other: on("{Ctrl+Alt+Shift+M}", "ctrl+shift+alt+KeyM"),
   },
   { action: "pane:heynote", group: "Panes", label: "Open Heynote", mac: null, other: null },
+
+  {
+    action: "pane:focus",
+    group: "Focus",
+    label: "Focus pane 1–9",
+    mac: on("{⌘1}–{⌘9}", ...digits("meta")),
+    other: on("{Alt+1}–{Alt+9}", ...digits("alt")),
+  },
+  {
+    action: "focus:direction",
+    group: "Focus",
+    label: "Focus the pane on that side",
+    mac: on("{⌥⌘} + arrow", ...arrows("alt+meta")),
+    other: on("{Alt} + arrow", ...arrows("alt")),
+  },
+  {
+    action: "focus:next",
+    group: "Focus",
+    label: "Focus the next pane",
+    mac: on("{⌘]}", "meta+BracketRight"),
+    other: on("{Ctrl+Shift+]}", "ctrl+shift+BracketRight"),
+  },
+  {
+    action: "focus:previous",
+    group: "Focus",
+    label: "Focus the previous pane",
+    mac: on("{⌘[}", "meta+BracketLeft"),
+    other: on("{Ctrl+Shift+[}", "ctrl+shift+BracketLeft"),
+  },
+  {
+    action: "attention:next",
+    group: "Focus",
+    label: "Focus the pane that needs you",
+    mac: on("{⌘J}", "meta+KeyJ"),
+    other: on("{Ctrl+Shift+J}", "ctrl+shift+KeyJ"),
+  },
 
   { action: "tab:new", group: "Tabs", label: "New tab", mac: on("{⇧⌘T}", "shift+meta+KeyT"), other: on("{Ctrl+Alt+Shift+T}", "ctrl+shift+alt+KeyT") },
   {
@@ -140,14 +161,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: "Tabs",
     label: "Next tab",
     mac: on("{⇧⌘]} or {⌃Tab}", "shift+meta+BracketRight", "ctrl+Tab"),
-    other: on("{Ctrl+PageDown}", "ctrl+PageDown"),
+    other: on("{Ctrl+Tab} or {Ctrl+PageDown}", "ctrl+Tab", "ctrl+PageDown"),
   },
   {
     action: "tab:previous",
     group: "Tabs",
     label: "Previous tab",
     mac: on("{⇧⌘[} or {⌃⇧Tab}", "shift+meta+BracketLeft", "ctrl+shift+Tab"),
-    other: on("{Ctrl+PageUp}", "ctrl+PageUp"),
+    other: on("{Ctrl+Shift+Tab} or {Ctrl+PageUp}", "ctrl+shift+Tab", "ctrl+PageUp"),
   },
   {
     action: "tab:moveNext",
@@ -164,40 +185,83 @@ export const SHORTCUTS: readonly Shortcut[] = [
     other: on("{Ctrl+Shift+PageUp}", "ctrl+shift+PageUp"),
   },
 
-  { action: "find:find", group: "Find", label: "Find", mac: on("{⌘F}", "meta+KeyF"), other: on("{Ctrl+Shift+F}", "ctrl+shift+KeyF") },
-  { action: "find:next", group: "Find", label: "Next match", mac: on("{⌘G}", "meta+KeyG"), other: on("{F3}", "F3") },
-  { action: "find:previous", group: "Find", label: "Previous match", mac: on("{⇧⌘G}", "shift+meta+KeyG"), other: on("{Shift+F3}", "shift+F3") },
+  {
+    action: "layout:move",
+    group: "Layout",
+    label: "Move pane",
+    mac: on("{⌃⌘} + arrow", ...arrows("ctrl+meta")),
+    other: on("{Ctrl+Alt+Shift} + arrow", ...arrows("ctrl+shift+alt")),
+  },
+  {
+    action: "layout:reset",
+    group: "Layout",
+    label: "Reset layout",
+    mac: on("{⌃⌘0}", "ctrl+meta+Digit0", "ctrl+meta+Numpad0"),
+    other: on("{Ctrl+Alt+Shift+0}", "ctrl+shift+alt+Digit0", "ctrl+shift+alt+Numpad0"),
+  },
 
-  { action: "clipboard:copy", group: "View and edit", label: "Copy", mac: on("{⌘C}", "meta+KeyC"), other: on("{Ctrl+Shift+C}", "ctrl+shift+KeyC") },
-  { action: "clipboard:paste", group: "View and edit", label: "Paste", mac: on("{⌘V}", "meta+KeyV"), other: on("{Ctrl+Shift+V}", "ctrl+shift+KeyV") },
-  { action: "clipboard:selectAll", group: "View and edit", label: "Select all", mac: on("{⌘A}", "meta+KeyA"), other: null },
+  { action: "clipboard:copy", group: "Clipboard and find", label: "Copy", mac: on("{⌘C}", "meta+KeyC"), other: on("{Ctrl+Shift+C}", "ctrl+shift+KeyC") },
+  { action: "clipboard:paste", group: "Clipboard and find", label: "Paste", mac: on("{⌘V}", "meta+KeyV"), other: on("{Ctrl+Shift+V}", "ctrl+shift+KeyV") },
+  {
+    action: "clipboard:selectAll",
+    group: "Clipboard and find",
+    label: "Select all",
+    mac: on("{⌘A}", "meta+KeyA"),
+    other: on("{Ctrl+Shift+A}", "ctrl+shift+KeyA"),
+  },
+  { action: "find:find", group: "Clipboard and find", label: "Find", mac: on("{⌘F}", "meta+KeyF"), other: on("{Ctrl+Shift+F}", "ctrl+shift+KeyF") },
+  { action: "find:next", group: "Clipboard and find", label: "Next match", mac: on("{⌘G}", "meta+KeyG"), other: on("{F3}", "F3") },
+  {
+    action: "find:previous",
+    group: "Clipboard and find",
+    label: "Previous match",
+    mac: on("{⇧⌘G}", "shift+meta+KeyG"),
+    other: on("{Shift+F3}", "shift+F3"),
+  },
+
+  {
+    action: "zen",
+    group: "View",
+    label: "Zen mode",
+    mac: on("{⇧⌘Enter}", "shift+meta+Enter", "shift+meta+NumpadEnter"),
+    other: on("{Ctrl+Shift+Enter}", "ctrl+shift+Enter", "ctrl+shift+NumpadEnter"),
+  },
   {
     action: "zoom:in",
-    group: "View and edit",
+    group: "View",
     label: "Larger text",
     mac: on("{⌘=}", "meta+Equal", "shift+meta+Equal", "meta+NumpadAdd", "shift+meta+NumpadAdd"),
     other: on("{Ctrl+=}", "ctrl+Equal", "ctrl+shift+Equal", "ctrl+NumpadAdd", "ctrl+shift+NumpadAdd"),
   },
   {
     action: "zoom:out",
-    group: "View and edit",
+    group: "View",
     label: "Smaller text",
     mac: on("{⌘−}", "meta+Minus", "meta+NumpadSubtract"),
     other: on("{Ctrl+−}", "ctrl+Minus", "ctrl+shift+Minus", "ctrl+NumpadSubtract", "ctrl+shift+NumpadSubtract"),
   },
   {
     action: "zoom:reset",
-    group: "View and edit",
+    group: "View",
     label: "Reset text size",
     mac: on("{⌘0}", "meta+Digit0", "meta+Numpad0"),
     other: on("{Ctrl+0}", "ctrl+Digit0", "ctrl+shift+Digit0", "ctrl+Numpad0", "ctrl+shift+Numpad0"),
   },
+
+  { action: "pane:newWindow", group: "Window and app", label: "New window", mac: on("{⌘N}", "meta+KeyN"), other: on("{Ctrl+Shift+N}", "ctrl+shift+KeyN") },
   {
-    action: "zen",
-    group: "View and edit",
-    label: "Zen mode",
-    mac: on("{⇧⌘Enter}", "shift+meta+Enter", "shift+meta+NumpadEnter"),
-    other: on("{Ctrl+Shift+Enter}", "ctrl+shift+Enter", "ctrl+shift+NumpadEnter"),
+    action: "pane:moveToNewWindow",
+    group: "Window and app",
+    label: "Move pane to a new window",
+    mac: on("{⌃⌘N}", "ctrl+meta+KeyN"),
+    other: on("{Ctrl+Alt+Shift+N}", "ctrl+shift+alt+KeyN"),
   },
-  { action: "settings", group: "View and edit", label: "Settings", mac: on("{⌘,}", "meta+Comma"), other: on("{Ctrl+,}", "ctrl+Comma") },
+  { action: "settings", group: "Window and app", label: "Settings", mac: on("{⌘,}", "meta+Comma"), other: on("{Ctrl+,}", "ctrl+Comma") },
+  {
+    action: "shortcuts",
+    group: "Window and app",
+    label: "Keyboard shortcuts",
+    mac: on("{⌘/}", "meta+Slash"),
+    other: on("{Ctrl+Shift+/}", "ctrl+shift+Slash"),
+  },
 ];

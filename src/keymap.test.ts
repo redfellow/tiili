@@ -4,16 +4,21 @@ import {
   attentionShortcut,
   clipboardAction,
   findAction,
+  focusAction,
+  indexHintKey,
   layoutAction,
   lineEditInput,
   minimizeAction,
   paneAction,
   settingsShortcut,
+  shortcutsShortcut,
   tabAction,
   type ClipboardAction,
   type FindAction,
+  type FocusAction,
   type KeyChord,
   type LayoutAction,
+  type MinimizeAction,
   type PaneAction,
   type Platform,
   type TabAction,
@@ -41,7 +46,10 @@ const cases: [string, Platform, KeyChord, ClipboardAction | null][] = [
   ["Interrupt: Ctrl+C reaches the shell on Windows", "windows", chord("c", { ctrlKey: true }), null],
   ["Interrupt: Ctrl+C reaches the shell on Linux", "linux", chord("c", { ctrlKey: true }), null],
   ["Linux: Ctrl+V without Shift reaches the shell", "linux", chord("v", { ctrlKey: true }), null],
-  ["Windows: Ctrl+Shift+A is not a clipboard key", "windows", chord("A", { ctrlKey: true, shiftKey: true }), null],
+  ["Select All: Ctrl+Shift+A selects all on Windows", "windows", chord("A", { ctrlKey: true, shiftKey: true }), "selectAll"],
+  ["Select All: Ctrl+Shift+A selects all on Linux", "linux", chord("A", { ctrlKey: true, shiftKey: true }), "selectAll"],
+  ["Linux: plain Ctrl+A (start of line) reaches the shell", "linux", chord("a", { ctrlKey: true }), null],
+  ["macOS: Ctrl+Shift+A is not a clipboard key", "macos", chord("A", { ctrlKey: true, shiftKey: true }), null],
   ["Plain letters reach the shell", "linux", chord("c"), null],
 ];
 
@@ -132,6 +140,119 @@ describe("paneAction", () => {
   });
 });
 
+/** A digit key as a keyboard event gives it: `key` is what the layout types, `code` the physical key. */
+const digitKey = (key: string, code: string, mods: Partial<Omit<KeyChord, "key">>): KeyChord => ({ ...chord(key, mods), code });
+
+const digitCases: [string, Platform, KeyChord, PaneAction | null][] = [
+  ["Focus by number on AZERTY: ⌘& (the 1 key) focuses pane 1 on macOS", "macos", digitKey("&", "Digit1", { metaKey: true }), focus(0)],
+  ["Focus by number on AZERTY: ⌘é (the 2 key) focuses pane 2 on macOS", "macos", digitKey("é", "Digit2", { metaKey: true }), focus(1)],
+  ["Focus by number on AZERTY: Alt+& focuses pane 1 on Linux", "linux", digitKey("&", "Digit1", { altKey: true }), focus(0)],
+  ["Focus by number on AZERTY: Alt+ç (the 9 key) focuses pane 9 on Windows", "windows", digitKey("ç", "Digit9", { altKey: true }), focus(8)],
+  ["Focus by number: the numpad's 3 focuses pane 3", "macos", digitKey("3", "Numpad3", { metaKey: true }), focus(2)],
+  ["Focus by number: a 1 typed on another key is not a pane key", "macos", digitKey("1", "KeyQ", { metaKey: true }), null],
+  ["Focus by number on AZERTY: ⌘à (the 0 key) is not a pane key", "macos", digitKey("à", "Digit0", { metaKey: true }), null],
+  ["Focus by number on AZERTY: ⇧⌘1 is not a pane key", "macos", digitKey("1", "Digit1", { metaKey: true, shiftKey: true }), null],
+];
+
+describe("paneAction reads digits by their physical key", () => {
+  it.each(digitCases)("%s", (_name, platform, event, expected) => {
+    expect(paneAction(event, platform)).toEqual(expected);
+  });
+});
+
+describe("paneAction with the Alt keys focus panes setting off", () => {
+  it.each([
+    ["Linux: Alt+1 reaches the shell", "linux", digitKey("1", "Digit1", { altKey: true }), null],
+    ["Windows: Alt+9 reaches the shell", "windows", digitKey("9", "Digit9", { altKey: true }), null],
+    ["macOS: ⌘1 still focuses pane 1", "macos", digitKey("1", "Digit1", { metaKey: true }), focus(0)],
+    ["Linux: Ctrl+Shift+T still opens a pane", "linux", chord("T", { ctrlKey: true, shiftKey: true }), NEW],
+  ] as [string, Platform, KeyChord, PaneAction | null][])("%s", (_name, platform, event, expected) => {
+    expect(paneAction(event, platform, false)).toEqual(expected);
+  });
+});
+
+const bracket = (code: "BracketRight" | "BracketLeft", mods: Partial<Omit<KeyChord, "key">>): KeyChord => {
+  const [plain, shifted] = code === "BracketRight" ? ["]", "}"] : ["[", "{"];
+  return { ...chord(mods.shiftKey ? shifted : plain, mods), code };
+};
+
+const focusCases: [string, Platform, KeyChord, FocusAction | null][] = [
+  ["Focus by direction: ⌥⌘← focuses the pane on the left on macOS", "macos", chord("ArrowLeft", { metaKey: true, altKey: true }), { towards: "left" }],
+  ["Focus by direction: ⌥⌘→ focuses the pane on the right on macOS", "macos", chord("ArrowRight", { metaKey: true, altKey: true }), { towards: "right" }],
+  ["Focus by direction: ⌥⌘↑ focuses the pane above on macOS", "macos", chord("ArrowUp", { metaKey: true, altKey: true }), { towards: "up" }],
+  ["Focus by direction: ⌥⌘↓ focuses the pane below on macOS", "macos", chord("ArrowDown", { metaKey: true, altKey: true }), { towards: "down" }],
+  ["Focus by direction: Alt+← focuses the pane on the left on Windows", "windows", chord("ArrowLeft", { altKey: true }), { towards: "left" }],
+  ["Focus by direction: Alt+→ focuses the pane on the right on Linux", "linux", chord("ArrowRight", { altKey: true }), { towards: "right" }],
+  ["Focus by direction: Alt+↑ focuses the pane above on Linux", "linux", chord("ArrowUp", { altKey: true }), { towards: "up" }],
+  ["Focus by direction: Alt+↓ focuses the pane below on Windows", "windows", chord("ArrowDown", { altKey: true }), { towards: "down" }],
+  ["Next and previous pane: ⌘] focuses the next pane on macOS", "macos", bracket("BracketRight", { metaKey: true }), "next"],
+  ["Next and previous pane: ⌘[ focuses the previous pane on macOS", "macos", bracket("BracketLeft", { metaKey: true }), "previous"],
+  ["Next and previous pane: Ctrl+Shift+] focuses the next pane on Linux", "linux", bracket("BracketRight", { ctrlKey: true, shiftKey: true }), "next"],
+  ["Next and previous pane: Ctrl+Shift+[ focuses the previous pane on Windows", "windows", bracket("BracketLeft", { ctrlKey: true, shiftKey: true }), "previous"],
+  ["Linux: Ctrl+Alt+arrow is left to the desktop's workspace keys", "linux", chord("ArrowLeft", { ctrlKey: true, altKey: true }), null],
+  ["Linux: Ctrl+] (telnet's escape) reaches the shell", "linux", bracket("BracketRight", { ctrlKey: true }), null],
+  ["Windows: Ctrl+[ (Escape) reaches the shell", "windows", bracket("BracketLeft", { ctrlKey: true }), null],
+  ["Linux: Alt+Shift+arrow reaches the shell", "linux", chord("ArrowLeft", { altKey: true, shiftKey: true }), null],
+  ["Windows: Win+arrow is left to Snap", "windows", chord("ArrowLeft", { metaKey: true }), null],
+  ["macOS: ⌥← stays a line-editing key", "macos", chord("ArrowLeft", { altKey: true }), null],
+  ["macOS: ⌘← stays a line-editing key", "macos", chord("ArrowLeft", { metaKey: true }), null],
+  ["macOS: ⌃⌘← stays the move key", "macos", chord("ArrowLeft", { ctrlKey: true, metaKey: true }), null],
+  ["macOS: ⇧⌘] stays the next tab key", "macos", bracket("BracketRight", { metaKey: true, shiftKey: true }), null],
+  ["macOS: Alt+arrow without ⌘ is not a focus key", "macos", chord("ArrowUp", { altKey: true }), null],
+  ["Linux: Alt+letter reaches the shell", "linux", chord("b", { altKey: true }), null],
+];
+
+describe("focusAction", () => {
+  it.each(focusCases)("%s", (_name, platform, event, expected) => {
+    expect(focusAction(event, platform)).toEqual(expected);
+  });
+
+  it("Focus keys are not layout, pane, tab, minimize, zoom, find or clipboard keys", () => {
+    for (const [, platform, event, expected] of focusCases) {
+      if (expected === null) continue;
+      expect(layoutAction(event, platform)).toBeNull();
+      expect(paneAction(event, platform)).toBeNull();
+      expect(tabAction(event, platform)).toBeNull();
+      expect(minimizeAction(event, platform)).toBeNull();
+      expect(zoomAction(event, platform)).toBeNull();
+      expect(findAction(event, platform)).toBeNull();
+      expect(clipboardAction(event, platform)).toBeNull();
+    }
+  });
+
+  it("With the Alt keys focus panes setting off, Alt+arrows reach the shell and the other focus keys stay", () => {
+    expect(focusAction(chord("ArrowLeft", { altKey: true }), "linux", false)).toBeNull();
+    expect(focusAction(chord("ArrowDown", { altKey: true }), "windows", false)).toBeNull();
+    expect(focusAction(bracket("BracketRight", { ctrlKey: true, shiftKey: true }), "linux", false)).toBe("next");
+    expect(focusAction(chord("ArrowLeft", { metaKey: true, altKey: true }), "macos", false)).toEqual({ towards: "left" });
+  });
+});
+
+describe("indexHintKey", () => {
+  const key = (type: string, k: string, mods: Partial<Omit<KeyChord, "key">> = {}) => ({ ...chord(k, mods), type });
+
+  it.each([
+    ["Pane numbers: ⌘ going down alone holds on macOS", "macos", key("keydown", "Meta", { metaKey: true }), "hold"],
+    ["Pane numbers: ⌘ coming up releases on macOS", "macos", key("keyup", "Meta"), "release"],
+    ["Pane numbers: Alt going down alone holds on Linux", "linux", key("keydown", "Alt", { altKey: true }), "hold"],
+    ["Pane numbers: Alt coming up releases on Windows", "windows", key("keyup", "Alt"), "release"],
+    ["Pane numbers: ⌘1 cancels a hold", "macos", key("keydown", "1", { metaKey: true, code: "Digit1" }), "other"],
+    ["Pane numbers: ⌘ going down with Shift held does not hold", "macos", key("keydown", "Meta", { metaKey: true, shiftKey: true }), "other"],
+    ["Pane numbers: AltGr (Ctrl+Alt) on Windows does not hold", "windows", key("keydown", "Alt", { altKey: true, ctrlKey: true }), "other"],
+    ["Pane numbers: Alt on macOS does not hold", "macos", key("keydown", "Alt", { altKey: true }), "other"],
+    ["Pane numbers: ⌘ on Linux does not hold", "linux", key("keydown", "Meta", { metaKey: true }), "other"],
+    ["Pane numbers: another key coming up does nothing", "macos", key("keyup", "1", { metaKey: true }), null],
+  ] as [string, Platform, KeyChord & { type: string }, string | null][])("%s", (_name, platform, event, expected) => {
+    expect(indexHintKey(event, platform)).toBe(expected);
+  });
+
+  it("With the Alt keys focus panes setting off, Alt never shows the numbers on Windows and Linux", () => {
+    expect(indexHintKey(key("keydown", "Alt", { altKey: true }), "linux", false)).toBeNull();
+    expect(indexHintKey(key("keyup", "Alt"), "windows", false)).toBeNull();
+    expect(indexHintKey(key("keydown", "Meta", { metaKey: true }), "macos", false)).toBe("hold");
+  });
+});
+
 const settingsCases: [string, Platform, KeyChord, "settings" | null][] = [
   ["Open by shortcut: ⌘, on macOS", "macos", chord(",", { metaKey: true }), "settings"],
   ["Open by shortcut: Ctrl+, on Windows", "windows", chord(",", { ctrlKey: true }), "settings"],
@@ -146,6 +267,28 @@ const settingsCases: [string, Platform, KeyChord, "settings" | null][] = [
 describe("settingsShortcut", () => {
   it.each(settingsCases)("%s", (_name, platform, event, expected) => {
     expect(settingsShortcut(event, platform)).toBe(expected);
+  });
+});
+
+const sheetCases: [string, Platform, KeyChord, "shortcuts" | null][] = [
+  ["Keyboard Shortcuts: ⌘/ on macOS", "macos", chord("/", { metaKey: true, code: "Slash" }), "shortcuts"],
+  ["Keyboard Shortcuts: ⇧⌘7, which types / on a Finnish Mac", "macos",
+    chord("/", { metaKey: true, shiftKey: true, code: "Digit7" }), "shortcuts"],
+  ["Keyboard Shortcuts: Ctrl+Shift+/ (Ctrl+?) on Windows", "windows",
+    chord("?", { ctrlKey: true, shiftKey: true, code: "Slash" }), "shortcuts"],
+  ["Keyboard Shortcuts: Ctrl+Shift+7, which types / on a Finnish keyboard, on Linux", "linux",
+    chord("/", { ctrlKey: true, shiftKey: true, code: "Digit7" }), "shortcuts"],
+  ["Linux: plain Ctrl+/ (the shell's undo) reaches the shell", "linux", chord("/", { ctrlKey: true, code: "Slash" }), null],
+  ["macOS: ⇧⌘/ (⌘?, the Help menu's search) is not the shortcut", "macos",
+    chord("?", { metaKey: true, shiftKey: true, code: "Slash" }), null],
+  ["macOS: ⌘ with the numpad's / is not the shortcut", "macos", chord("/", { metaKey: true, code: "NumpadDivide" }), null],
+  ["Windows: Ctrl+Alt+Shift+/ is not the shortcut", "windows",
+    chord("?", { ctrlKey: true, altKey: true, shiftKey: true, code: "Slash" }), null],
+];
+
+describe("shortcutsShortcut", () => {
+  it.each(sheetCases)("%s", (_name, platform, event, expected) => {
+    expect(shortcutsShortcut(event, platform)).toBe(expected);
   });
 });
 
@@ -347,8 +490,13 @@ const tabCases: [string, Platform, KeyChord, TabAction | null][] = [
   ["Move pane to next tab: Ctrl+Shift+PageUp moves to the previous tab on Windows", "windows", chord("PageUp", { ctrlKey: true, shiftKey: true }), "movePrevious"],
   ["Linux: Ctrl+Shift+T stays the new pane key", "linux", chord("T", { ctrlKey: true, shiftKey: true }), null],
   ["macOS: ⌘T stays the new pane key", "macos", { ...chord("t", { metaKey: true }), code: "KeyT" }, null],
-  ["macOS: ⌘] without Shift reaches the shell", "macos", { ...chord("]", { metaKey: true }), code: "BracketRight" }, null],
-  ["Linux: Ctrl+Tab is not a tab key", "linux", chord("Tab", { ctrlKey: true }), null],
+  ["macOS: ⌘] without Shift is not a tab key", "macos", { ...chord("]", { metaKey: true }), code: "BracketRight" }, null],
+  ["Next tab: Ctrl+Tab shows the next tab on Linux", "linux", chord("Tab", { ctrlKey: true }), "next"],
+  ["Next tab: Ctrl+Tab shows the next tab on Windows", "windows", chord("Tab", { ctrlKey: true }), "next"],
+  ["Next tab: Ctrl+Shift+Tab shows the previous tab on Linux", "linux", chord("Tab", { ctrlKey: true, shiftKey: true }), "previous"],
+  ["Next tab: Ctrl+Shift+Tab shows the previous tab on Windows", "windows", chord("Tab", { ctrlKey: true, shiftKey: true }), "previous"],
+  ["Linux: Ctrl+Alt+Tab is not a tab key", "linux", chord("Tab", { ctrlKey: true, altKey: true }), null],
+  ["Linux: plain Tab reaches the shell", "linux", chord("Tab"), null],
   ["macOS: Ctrl+PageDown is not a tab key", "macos", chord("PageDown", { ctrlKey: true }), null],
   ["Linux: plain PageDown reaches the shell", "linux", chord("PageDown"), null],
   ["Linux: Ctrl+Alt+PageDown is not a tab key", "linux", chord("PageDown", { ctrlKey: true, altKey: true }), null],
@@ -411,7 +559,7 @@ describe("zenAction", () => {
   });
 });
 
-const minimizeCases: [string, Platform, KeyChord, "minimize" | null][] = [
+const minimizeCases: [string, Platform, KeyChord, MinimizeAction | null][] = [
   ["Shortcut minimizes: ⇧⌘M on macOS", "macos", chord("M", { metaKey: true, shiftKey: true, code: "KeyM" }), "minimize"],
   ["Shortcut minimizes: Ctrl+Shift+M on Linux", "linux", chord("M", { ctrlKey: true, shiftKey: true, code: "KeyM" }), "minimize"],
   ["Shortcut minimizes: Ctrl+Shift+M on Windows", "windows", chord("M", { ctrlKey: true, shiftKey: true, code: "KeyM" }), "minimize"],
@@ -420,7 +568,11 @@ const minimizeCases: [string, Platform, KeyChord, "minimize" | null][] = [
   ["macOS: ⌃⇧⌘M is not the shortcut", "macos", chord("M", { ctrlKey: true, metaKey: true, shiftKey: true, code: "KeyM" }), null],
   ["Linux: plain Ctrl+M reaches the shell", "linux", chord("m", { ctrlKey: true, code: "KeyM" }), null],
   ["Windows: plain Ctrl+M reaches the shell", "windows", chord("m", { ctrlKey: true, code: "KeyM" }), null],
-  ["Linux: Ctrl+Alt+Shift+M is not the shortcut", "linux", chord("M", { ctrlKey: true, altKey: true, shiftKey: true, code: "KeyM" }), null],
+  ["Restore shortcut: Ctrl+Alt+Shift+M restores on Linux", "linux", chord("M", { ctrlKey: true, altKey: true, shiftKey: true, code: "KeyM" }), "restore"],
+  ["Restore shortcut: Ctrl+Alt+Shift+M restores on Windows", "windows", chord("M", { ctrlKey: true, altKey: true, shiftKey: true, code: "KeyM" }), "restore"],
+  ["Restore shortcut: ⌥⇧⌘M restores on macOS, where ⌥ changes the key", "macos", chord("Â", { metaKey: true, altKey: true, shiftKey: true, code: "KeyM" }), "restore"],
+  ["macOS: ⌥⌘M without Shift is not the shortcut", "macos", chord("µ", { metaKey: true, altKey: true, code: "KeyM" }), null],
+  ["Linux: Ctrl+Alt+M without Shift reaches the shell", "linux", chord("m", { ctrlKey: true, altKey: true, code: "KeyM" }), null],
   ["Windows: Win+Shift+M is not the shortcut", "windows", chord("M", { metaKey: true, shiftKey: true, code: "KeyM" }), null],
   ["Linux: Ctrl+Shift+Meta+M is not the shortcut", "linux", chord("M", { ctrlKey: true, metaKey: true, shiftKey: true, code: "KeyM" }), null],
 ];
