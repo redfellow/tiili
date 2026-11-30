@@ -278,8 +278,8 @@ fn pty_spawn(
     let (command_app, command_label) = (app.clone(), label.clone());
     let output_app = app.clone();
     let exit_label = label.clone();
-    let sink = SessionSinks::create(Box::new(move |data| {
-        let _ = on_output.send(data.to_vec());
+    let sink = SessionSinks::create(sink::in_pieces(move |piece| {
+        let _ = on_output.send(piece.to_vec());
     }));
     let output_sink = std::sync::Arc::clone(&sink);
     let gate = FlowGate::new();
@@ -387,8 +387,9 @@ fn pty_attach(
     app.state::<WindowSessions>().reassign(id, &label);
     sinks.attach(
         id,
-        Box::new(move |data| {
-            let _ = on_output.send(data.to_vec());
+        // What was buffered during the move comes in one write, often far over one message's worth.
+        sink::in_pieces(move |piece| {
+            let _ = on_output.send(piece.to_vec());
         }),
     )?;
     let (cwd, command) = app.state::<SessionReports>().latest(id);
