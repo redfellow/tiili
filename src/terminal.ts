@@ -38,6 +38,11 @@ export interface PaneTerminal {
   holdSize(): void;
   releaseSize(refit: boolean): void;
   /**
+   * Redraws every row, for a pane shown again after Zen, its tab or minimizing hid it: colours changed while it was
+   * hidden, such as a previewed theme that was then discarded, otherwise stay until the shell writes.
+   */
+  repaint(): void;
+  /**
    * Takes the font and grid that fit the pane's current size now, without telling the shell (`releaseSize` does).
    * Returns the old font size divided by the new one.
    */
@@ -409,6 +414,7 @@ export async function openTerminal(
       held = false;
       if (refit) reporter.schedule();
     },
+    repaint: () => term.refresh(0, term.rows - 1),
     cellSize: () => {
       const screen = term.element?.querySelector(".xterm-screen")?.getBoundingClientRect();
       if (!screen || term.cols <= 0 || term.rows <= 0 || screen.width <= 0) return undefined;
