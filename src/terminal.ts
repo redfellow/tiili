@@ -5,6 +5,7 @@ import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal } from "@xterm/xterm";
 import { type AttentionSignal, parseOsc9, parseOsc99, parseOsc777, sanitizeMessage } from "./attention";
 import type { Backend, PaneLaunch, SessionId } from "./backend";
+import { attachCompositionInput } from "./compositionInput";
 import { createFindBar, type FindBar } from "./findBar";
 import { currentPlatform } from "./keymap";
 import { sizeReporter } from "./resize";
@@ -225,6 +226,8 @@ export async function openTerminal(
   const search = new SearchAddon({ highlightLimit: SEARCH_LIMIT });
   term.loadAddon(search);
   term.open(container);
+  // Dead keys and input methods go through tiili, not xterm, which could resend the line's earlier text with them.
+  const stopComposition = attachCompositionInput(term);
   // Over the terminal, not beside it: opening the bar changes neither the terminal's size nor its shell's.
   const find = createFindBar(container, term, search, currentPlatform(), () => searchDecorations(documentTokens()));
   addons.set(term, { fit, find });
@@ -359,6 +362,7 @@ export async function openTerminal(
     reporter.cancel();
     unlistenExit();
     stopTheme();
+    stopComposition();
     term.textarea?.removeEventListener("focus", onFocus);
     term.textarea?.removeEventListener("blur", onBlur);
     running = false;
