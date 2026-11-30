@@ -116,6 +116,8 @@
   @media (max-width: 900px) {
     .wall { grid-template-columns: repeat(4, 1fr); }
     .brick-pane.half { display: none; }
+    /* Two bricks a row: an odd last one takes the whole row instead of leaving a gap beside it. */
+    .wall > article:last-of-type:nth-of-type(odd) { grid-column: span 4; }
   }
   @media (max-width: 600px) {
     .wall { grid-template-columns: 1fr; }
