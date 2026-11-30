@@ -138,10 +138,10 @@ describe("release", () => {
         "⠋",
       ),
     ).toBe("✓ Windows done  4:55");
-    expect(describeJob({ name: "bundle (ubuntu-22.04)", status: "completed", conclusion: "failure" }, "⠋")).toBe(
+    expect(describeJob({ name: "bundle (ubuntu-24.04)", status: "completed", conclusion: "failure" }, "⠋")).toBe(
       "✗ Linux   failure",
     );
-    expect(describeJob({ name: "bundle (ubuntu-22.04)", status: "queued" }, "⠋")).toBe("· Linux   waiting for a runner");
+    expect(describeJob({ name: "bundle (ubuntu-24.04)", status: "queued" }, "⠋")).toBe("· Linux   waiting for a runner");
   });
 
   it("Job names: a job name of 8 letters or more keeps a space before its status", () => {

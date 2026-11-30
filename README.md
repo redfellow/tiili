@@ -59,7 +59,7 @@ Get the installer for your platform from the [latest release](https://github.com
 | Windows | `tiili_<version>_x64-setup.exe` |
 | Linux | `.deb` or `.AppImage` |
 
-On Linux:
+On Linux (glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 and later):
 
 ```sh
 sudo apt install ./tiili_*_amd64.deb
