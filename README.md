@@ -208,6 +208,24 @@ tiili install-claude-skill
 or copy [`integrations/claude/skills/tiili-tiles/SKILL.md`](integrations/claude/skills/tiili-tiles/SKILL.md) to
 `~/.claude/skills/tiili-tiles/SKILL.md`.
 
+### Letting agents see and use your panes
+
+Right-click a pane and choose **Share with Agents** to let coding agents read it and type into it; its chip then says
+"shared with agents", and **Stop Sharing with Agents** takes it back. Sharing lasts until the pane's program ends.
+Inside a pane, an agent uses `tiili read PANE` and `tiili send PANE --enter -- CMD`. These work on its own pane, on
+panes it opened with `tiili open`, and on panes you shared.
+
+An agent that runs outside tiili, such as Claude Code in the Claude desktop app, reaches shared panes through
+`tiili mcp`, an MCP server with the tools `list_panes`, `read_pane` and `send_to_pane`. Add it to Claude Code with
+the full path to the `tiili` command, for example:
+
+```sh
+claude mcp add --scope user tiili -- ~/Applications/tiili.AppImage mcp
+```
+
+`tiili mcp` finds the running app through a file only your user can read, and can never reach a pane you have not
+shared.
+
 Settings → Integrations can also give each subagent a pane of its own beside the agent that started it, showing its
 work as it happens and closing when it is done: **Claude Code subagent panes** and **Oh My Pi subagent panes**. See
 [Subagent panes](integrations/subagent-panes/README.md).

@@ -20,6 +20,7 @@ pub mod intents;
 mod jump_list;
 pub mod launch;
 pub mod links;
+pub mod mcp;
 pub mod notes;
 pub mod pty;
 pub mod repo;
@@ -277,8 +278,8 @@ fn pty_spawn(
     let (command_app, command_label) = (app.clone(), label.clone());
     let output_app = app.clone();
     let exit_label = label.clone();
-    let sink = SessionSinks::create(Box::new(move |data| {
-        let _ = on_output.send(data.to_vec());
+    let sink = SessionSinks::create(sink::in_pieces(move |piece| {
+        let _ = on_output.send(piece.to_vec());
     }));
     let output_sink = std::sync::Arc::clone(&sink);
     let gate = FlowGate::new();
@@ -386,8 +387,9 @@ fn pty_attach(
     app.state::<WindowSessions>().reassign(id, &label);
     sinks.attach(
         id,
-        Box::new(move |data| {
-            let _ = on_output.send(data.to_vec());
+        // What was buffered during the move comes in one write, often far over one message's worth.
+        sink::in_pieces(move |piece| {
+            let _ = on_output.send(piece.to_vec());
         }),
     )?;
     let (cwd, command) = app.state::<SessionReports>().latest(id);
@@ -821,6 +823,7 @@ pub fn run() {
         .manage(MoveMenu::default())
         .manage(attention::Attention::default())
         .manage(control_app::PendingOpens::default())
+        .manage(control_app::PendingReads::default())
         .manage(control_app::PaneOpens::default())
         .manage(control_app::PaneOwners::default())
         .manage(control_app::ControlState::default())
@@ -966,6 +969,9 @@ pub fn run() {
             control_app::pane_open_done,
             control_app::pane_close_done,
             control_app::pane_minimize_done,
+            control_app::pane_read_done,
+            control_app::pane_share_set,
+            control_app::pane_shares_list,
             control_app::pane_order_set,
             links::link_open,
             links::path_resolve,

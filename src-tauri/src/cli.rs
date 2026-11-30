@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use crate::control::{
     describe, error_envelope, help_text, list_lines, listed_reply, opened_reply, parse_args,
-    parse_reply, request_line, version_line, wants_json, CliCommand, CliError, Op, Reply, PANE_VAR,
-    SOCKET_VAR, TOKEN_VAR,
+    parse_reply, request_line, text_reply, version_line, wants_json, CliCommand, CliError, Op,
+    Reply, PANE_VAR, SOCKET_VAR, TOKEN_VAR,
 };
 
 /// How long `tiili` waits for the answer; an open waits up to 10 seconds for the window.
@@ -123,6 +123,10 @@ fn execute(
             let _ = write!(out, "{}", crate::intents::render_prompt());
             return Ok(());
         }
+        CliCommand::Mcp => {
+            crate::mcp::run(out);
+            return Ok(());
+        }
         CliCommand::Follow(options) => {
             crate::follow::run(&options, out);
             return Ok(());
@@ -133,6 +137,23 @@ fn execute(
         CliCommand::Close(target) => (Op::Close { target }, false),
         CliCommand::Minimize(target) => (Op::Minimize { target }, false),
         CliCommand::Restore(target) => (Op::Restore { target }, false),
+        CliCommand::Read {
+            target,
+            lines,
+            json,
+        } => (Op::Read { target, lines }, json),
+        CliCommand::Send {
+            target,
+            text,
+            enter,
+        } => (
+            Op::Send {
+                target,
+                text,
+                enter,
+            },
+            false,
+        ),
         CliCommand::Open {
             cwd: dir,
             title,
@@ -184,6 +205,11 @@ fn execute(
         (Reply::Opened { pane, .. }, false) => writeln!(out, "{pane}"),
         (Reply::Listed(panes), false) => write!(out, "{}", list_lines(&panes)),
         (Reply::Listed(panes), true) => writeln!(out, "{}", listed_reply(&panes)),
+        (Reply::Text(text), true) => writeln!(out, "{}", text_reply(&text)),
+        (Reply::Text(text), false) if text.is_empty() || text.ends_with('\n') => {
+            write!(out, "{text}")
+        }
+        (Reply::Text(text), false) => writeln!(out, "{text}"),
         (Reply::Done, _) => Ok(()),
     };
     Ok(())
@@ -223,7 +249,7 @@ fn claude_hook(
 }
 
 /// Sends request `line` to the endpoint and reads the answer line.
-fn ask(endpoint: &Path, line: &str) -> io::Result<String> {
+pub(crate) fn ask(endpoint: &Path, line: &str) -> io::Result<String> {
     let stream = connect(endpoint)?;
     let mut writer = &stream;
     writer.write_all(format!("{line}\n").as_bytes())?;

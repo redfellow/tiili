@@ -814,6 +814,12 @@ body {
   color: var(--pane-tint-on);
 }
 
+/* A pane the user shared with agents, which `tiili read` and `tiili send` from any pane reach: said after the chip's
+   text. */
+.pane[data-shared] .pane-chip::after {
+  content: " · shared with agents";
+}
+
 .pane-chip[data-pulse] {
   animation: pane-attention-pulse 0.6s ease-out 1;
 }

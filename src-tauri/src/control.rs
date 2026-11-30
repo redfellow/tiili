@@ -3,10 +3,15 @@
 //! ([`control_server`](crate::control_server)) and the CLI ([`cli`](crate::cli)) carry it out.
 //!
 //! A request is one JSON line,
-//! `{"protocol":1,"token","pane","op":"open"|"list"|"attention"|"close"|"minimize"|"restore",...}`; the reply
-//! is one JSON line, `{"ok":true,"protocol":1,"pane":7,"reused":false}`, `{"ok":true,"protocol":1,"panes":[...]}`,
+//! `{"protocol":1,"token","pane","op":"open"|"list"|"attention"|"close"|"minimize"|"restore"|"read"|"send",...}`;
+//! the reply is one JSON line, `{"ok":true,"protocol":1,"pane":7,"reused":false}`,
+//! `{"ok":true,"protocol":1,"panes":[...]}`, `{"ok":true,"protocol":1,"text":"..."}`,
 //! `{"ok":true,"protocol":1,"done":true}` or `{"ok":false,"protocol":1,"code","error","suggestion"}`. The command line is one table, [`COMMANDS`], and its
 //! failures one, [`ERRORS`].
+//!
+//! An agent outside any pane (`tiili mcp`) sends the agent token from the app's discovery file instead of the run's
+//! token: with it, only `read` and `send` are taken, as from caller [`OUTSIDE`], so they reach only the panes the user
+//! shared with agents.
 //!
 //! One request needs no token: `{"protocol":1,"op":"panes"}` lists every pane of every window, read-only, for other
 //! apps on this machine (a session list such as Piippu) to learn which project and window a pane is in. Only the
@@ -25,6 +30,10 @@ pub const SOCKET_VAR: &str = "TIILI_SOCKET";
 pub const TOKEN_VAR: &str = "TIILI_TOKEN";
 /// The variable holding the pane's own session id.
 pub const PANE_VAR: &str = "TIILI_PANE";
+
+/// The caller a request with the agent token comes from: no pane, as session ids start at 1. It owns no pane and is
+/// none, so it reaches only shared panes.
+pub const OUTSIDE: SessionId = 0;
 
 /// What a request asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -66,9 +75,27 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<SessionId>,
     },
+    /// Read pane `target`'s text: its screen, or with `lines` its last `lines` lines of scrollback and screen. The
+    /// caller must be the pane itself, have opened it, or the user must have shared it with agents.
+    Read {
+        target: SessionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines: Option<u32>,
+    },
+    /// Type `text` into pane `target`, then Enter with `enter`, under the rule [`Op::Read`] has.
+    Send {
+        target: SessionId,
+        #[serde(default)]
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        enter: bool,
+    },
     /// List every pane of every window. Read-only, and the one request taken without a token or a `pane`.
     Panes,
 }
+
+/// The most lines `tiili read --lines` returns.
+pub const MAX_READ_LINES: u32 = 10_000;
 
 /// A request that passed the token check: the caller's pane and what it asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +225,24 @@ pub const ERRORS: &[ErrorSpec] = &[
         summary: "the app could not minimize or restore the pane",
         suggestion: "check that the pane is still open in a tiili window",
     },
+    ErrorSpec {
+        code: "not_shared",
+        exit: 1,
+        summary: "the pane is not this pane, was not opened by it, and the user has not shared it with agents",
+        suggestion: "ask the user to share the pane: right-click it and choose Share with Agents",
+    },
+    ErrorSpec {
+        code: "read_failed",
+        exit: 1,
+        summary: "the app could not read the pane's text",
+        suggestion: "check that the pane is a terminal and still open in a tiili window",
+    },
+    ErrorSpec {
+        code: "send_failed",
+        exit: 1,
+        summary: "the app could not type into the pane",
+        suggestion: "check that the pane's program is still running",
+    },
 ];
 
 /// Why a `tiili` command failed, in the app or on the command line.
@@ -233,6 +278,12 @@ pub enum CliError {
     LastVisiblePane(String),
     /// The app could not minimize or restore the pane.
     MinimizeFailed(String),
+    /// The pane to read or type into is not the caller's, nor opened by it, nor shared; the text names it.
+    NotShared(String),
+    /// The app could not read the pane's text.
+    ReadFailed(String),
+    /// The app could not type into the pane.
+    SendFailed(String),
     /// An error the app replied with, carrying the app's own suggestion, which may differ from this binary's
     /// [`ERRORS`] when the two are different versions.
     FromApp {
@@ -260,6 +311,9 @@ impl CliError {
             CliError::CloseFailed(_) => "close_failed",
             CliError::LastVisiblePane(_) => "last_visible_pane",
             CliError::MinimizeFailed(_) => "minimize_failed",
+            CliError::NotShared(_) => "not_shared",
+            CliError::ReadFailed(_) => "read_failed",
+            CliError::SendFailed(_) => "send_failed",
             CliError::FromApp { error, .. } => error.code(),
         }
     }
@@ -302,7 +356,10 @@ impl CliError {
             | CliError::AttentionFailed(why)
             | CliError::CloseFailed(why)
             | CliError::LastVisiblePane(why)
-            | CliError::MinimizeFailed(why) => why.clone(),
+            | CliError::MinimizeFailed(why)
+            | CliError::NotShared(why)
+            | CliError::ReadFailed(why)
+            | CliError::SendFailed(why) => why.clone(),
             CliError::FromApp { error, .. } => error.message(),
         }
     }
@@ -326,6 +383,9 @@ impl CliError {
             Some("close_failed") => CliError::CloseFailed(message),
             Some("last_visible_pane") => CliError::LastVisiblePane(message),
             Some("minimize_failed") => CliError::MinimizeFailed(message),
+            Some("not_shared") => CliError::NotShared(message),
+            Some("read_failed") => CliError::ReadFailed(message),
+            Some("send_failed") => CliError::SendFailed(message),
             _ => CliError::BadReply(message),
         };
         match suggestion.filter(|s| !s.is_empty()) {
@@ -346,6 +406,12 @@ pub fn check_token(given: &str, token: &str) -> bool {
 
 /// Reads one request line and checks its token against this run's `token` before anything else in it.
 pub fn parse_request(line: &str, token: &str) -> Result<Request, CliError> {
+    parse_request_with(line, token, "")
+}
+
+/// [`parse_request`], also taking this run's `agent` token, with which only a read or a send is taken, from caller
+/// [`OUTSIDE`] whatever pane the request names.
+pub fn parse_request_with(line: &str, token: &str, agent: &str) -> Result<Request, CliError> {
     let value: serde_json::Value =
         serde_json::from_str(line).map_err(|e| CliError::Malformed(e.to_string()))?;
     let object = value
@@ -358,12 +424,25 @@ pub fn parse_request(line: &str, token: &str) -> Result<Request, CliError> {
             op: Op::Panes,
         });
     }
-    match object.get("token").and_then(|t| t.as_str()) {
-        Some(given) if check_token(given, token) => {}
-        _ => return Err(CliError::BadToken),
-    }
-    let body: Body =
+    let given = object.get("token").and_then(|t| t.as_str()).unwrap_or("");
+    let outside = if check_token(given, token) {
+        false
+    } else if check_token(given, agent) {
+        true
+    } else {
+        return Err(CliError::BadToken);
+    };
+    let mut body: Body =
         serde_json::from_value(value).map_err(|e| CliError::Malformed(e.to_string()))?;
+    if outside {
+        if !matches!(body.op, Op::Read { .. } | Op::Send { .. }) {
+            return Err(CliError::NotShared(
+                "an agent outside tiili may only read and type into panes shared with agents"
+                    .into(),
+            ));
+        }
+        body.pane = OUTSIDE;
+    }
     match &body.op {
         Op::Open { command, .. } if command.is_empty() || command[0].is_empty() => {
             return Err(CliError::Malformed("no command to run".into()));
@@ -375,6 +454,18 @@ pub fn parse_request(line: &str, token: &str) -> Result<Request, CliError> {
             message: Some(_),
             clear: true,
         } => return Err(CliError::Malformed("a message with clear".into())),
+        Op::Read {
+            lines: Some(lines), ..
+        } if *lines == 0 || *lines > MAX_READ_LINES => {
+            return Err(CliError::Malformed(format!(
+                "lines must be from 1 to {MAX_READ_LINES}"
+            )));
+        }
+        Op::Send {
+            text, enter: false, ..
+        } if text.is_empty() => {
+            return Err(CliError::Malformed("nothing to type".into()));
+        }
         _ => {}
     }
     Ok(Request {
@@ -425,6 +516,8 @@ pub struct PaneInfo {
     pub opened_by_you: bool,
     /// Whether the pane is minimized to a badge in its window's top bar.
     pub minimized: bool,
+    /// Whether the user has shared the pane with agents, so any pane may read it and type into it.
+    pub shared: bool,
 }
 
 /// A pane's repository: root folder, name and, in a linked worktree, its branch or worktree name.
@@ -464,6 +557,8 @@ struct Success<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     panes: Option<&'a [PaneInfo]>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     done: Option<bool>,
 }
 
@@ -485,6 +580,17 @@ pub fn done_reply() -> String {
         ok: true,
         protocol: PROTOCOL,
         done: Some(true),
+        ..Success::default()
+    })
+    .unwrap_or_default()
+}
+
+/// The reply to a read: the pane's text.
+pub fn text_reply(text: &str) -> String {
+    serde_json::to_string(&Success {
+        ok: true,
+        protocol: PROTOCOL,
+        text: Some(text),
         ..Success::default()
     })
     .unwrap_or_default()
@@ -541,6 +647,7 @@ pub fn error_reply(error: &CliError) -> String {
 pub enum Reply {
     Opened { pane: SessionId, reused: bool },
     Listed(Vec<PaneInfo>),
+    Text(String),
     Done,
 }
 
@@ -553,6 +660,7 @@ struct WireReply {
     #[serde(default)]
     done: bool,
     panes: Option<Vec<PaneInfo>>,
+    text: Option<String>,
     error: Option<String>,
     code: Option<String>,
     suggestion: Option<String>,
@@ -580,6 +688,11 @@ pub fn parse_reply(line: &str) -> Result<Reply, CliError> {
             panes: Some(panes),
             ..
         } => Ok(Reply::Listed(panes)),
+        WireReply {
+            ok: true,
+            text: Some(text),
+            ..
+        } => Ok(Reply::Text(text)),
         WireReply {
             ok: true,
             done: true,
@@ -671,8 +784,22 @@ pub enum CliCommand {
     Minimize(Option<SessionId>),
     /// `tiili restore [PANE]`: the caller's own pane without one.
     Restore(Option<SessionId>),
+    /// `tiili read PANE [--lines N] [--json]`.
+    Read {
+        target: SessionId,
+        lines: Option<u32>,
+        json: bool,
+    },
+    /// `tiili send PANE [--enter] -- TEXT...`: the words joined by spaces.
+    Send {
+        target: SessionId,
+        text: String,
+        enter: bool,
+    },
     /// `tiili prompt`.
     Prompt,
+    /// `tiili mcp`.
+    Mcp,
     InstallClaudeSkill,
     /// `tiili follow FILE [--title TEXT] [--pid PID] [--done MARKER]`.
     Follow(crate::follow::Options),
@@ -867,7 +994,7 @@ const LIST_OUTPUT_SCHEMA: &str = concat!(
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "self", "window", "cwd", "host", "repo", "title", "label", "running", "attention", "tab", "key", "opened_by_you", "minimized"],
+            "required": ["id", "self", "window", "cwd", "host", "repo", "title", "label", "running", "attention", "tab", "key", "opened_by_you", "minimized", "shared"],
             "properties": {
               "id": { "type": "integer" },
               "self": { "type": "boolean" },
@@ -901,10 +1028,32 @@ const LIST_OUTPUT_SCHEMA: &str = concat!(
               "tab": { "type": ["integer", "null"] },
               "key": { "type": ["string", "null"] },
               "opened_by_you": { "type": "boolean" },
-              "minimized": { "type": "boolean" }
+              "minimized": { "type": "boolean" },
+              "shared": { "type": "boolean" }
             }
           }
         }
+      }
+    },
+    "#,
+    error_schema!(),
+    r#"
+  ]
+}"#
+);
+
+/// The JSON schema of `tiili read --json`'s output.
+const READ_OUTPUT_SCHEMA: &str = concat!(
+    r#"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["ok", "protocol", "text"],
+      "properties": {
+        "ok": { "const": true },
+        "protocol": { "type": "integer" },
+        "text": { "type": "string" }
       }
     },
     "#,
@@ -1098,6 +1247,75 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        name: "read",
+        summary: "Print a pane's text: this pane, one it opened with tiili open, or one the user shared with agents",
+        usage: "tiili read PANE [--lines N] [--json]",
+        options: &[
+            OptSpec {
+                name: "--lines",
+                value: Some("N"),
+                summary: "the last N lines of scrollback and screen, up to 10000 (default: the screen)",
+            },
+            JSON_OPTION,
+        ],
+        positionals: &[ArgSpec {
+            name: "PANE",
+            required: true,
+            summary: "the id of the pane to read",
+        }],
+        rest: None,
+        needs: PANE_NEEDS,
+        output_text: "the pane's text as plain lines, without colours or escape codes; with --json, one JSON object",
+        output_schema: Some(READ_OUTPUT_SCHEMA),
+        exit_codes: &[0, 1, 2, 3, 4],
+        errors: &[
+            "usage",
+            "not_in_pane",
+            "unreachable",
+            "bad_token",
+            "malformed_request",
+            "not_shared",
+            "no_such_pane",
+            "read_failed",
+            "bad_reply",
+        ],
+    },
+    CommandSpec {
+        name: "send",
+        summary: "Type text into a pane: one this pane opened with tiili open, or one the user shared with agents",
+        usage: "tiili send PANE [--enter] -- TEXT...",
+        options: &[OptSpec {
+            name: "--enter",
+            value: None,
+            summary: "press Enter after the text, so a shell runs it",
+        }],
+        positionals: &[ArgSpec {
+            name: "PANE",
+            required: true,
+            summary: "the id of the pane to type into",
+        }],
+        rest: Some(ArgSpec {
+            name: "TEXT",
+            required: false,
+            summary: "the text to type, its words joined by spaces; may be left out with --enter",
+        }),
+        needs: PANE_NEEDS,
+        output_text: "nothing",
+        output_schema: None,
+        exit_codes: &[0, 1, 2, 3, 4],
+        errors: &[
+            "usage",
+            "not_in_pane",
+            "unreachable",
+            "bad_token",
+            "malformed_request",
+            "not_shared",
+            "no_such_pane",
+            "send_failed",
+            "bad_reply",
+        ],
+    },
+    CommandSpec {
         name: "prompt",
         summary: "Print the agent intents as text to paste into an agent's prompt, without contacting the app",
         usage: "tiili prompt",
@@ -1106,6 +1324,21 @@ pub const COMMANDS: &[CommandSpec] = &[
         rest: None,
         needs: &[],
         output_text: "the intents and their recipes as plain text",
+        output_schema: None,
+        exit_codes: &[0, 2],
+        errors: &["usage"],
+    },
+    CommandSpec {
+        name: "mcp",
+        summary: "Serve tiili's shared panes to an agent outside tiili over MCP on stdin and stdout",
+        usage: "tiili mcp",
+        options: &[],
+        positionals: &[],
+        rest: None,
+        needs: &[],
+        output_text: "MCP (JSON-RPC 2.0) messages, one per line, with the tools list_panes, read_pane and \
+            send_to_pane; it finds the running app through its discovery file, and reads and types only into panes \
+            the user shared with agents",
         output_schema: None,
         exit_codes: &[0, 2],
         errors: &["usage"],
@@ -1396,7 +1629,47 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
                 CliCommand::Restore(target)
             }
         }
+        "read" => {
+            let pane = &positionals[0];
+            CliCommand::Read {
+                target: pane
+                    .parse()
+                    .map_err(|_| CliError::Usage(format!("read needs a pane id, not {pane}")))?,
+                lines: match option("--lines") {
+                    Some(n) => Some(
+                        n.parse()
+                            .ok()
+                            .filter(|&n: &u32| (1..=MAX_READ_LINES).contains(&n))
+                            .ok_or_else(|| {
+                                CliError::Usage(format!(
+                                    "--lines needs a number from 1 to {MAX_READ_LINES}, not {n}"
+                                ))
+                            })?,
+                    ),
+                    None => None,
+                },
+                json,
+            }
+        }
+        "send" => {
+            let pane = &positionals[0];
+            let text = words.unwrap_or_default().join(" ");
+            let enter = flag("--enter");
+            if text.is_empty() && !enter {
+                return Err(CliError::Usage(
+                    "send needs -- TEXT after its options, or --enter".to_string(),
+                ));
+            }
+            CliCommand::Send {
+                target: pane
+                    .parse()
+                    .map_err(|_| CliError::Usage(format!("send needs a pane id, not {pane}")))?,
+                text,
+                enter,
+            }
+        }
         "prompt" => CliCommand::Prompt,
+        "mcp" => CliCommand::Mcp,
         "install-claude-skill" => CliCommand::InstallClaudeSkill,
         "follow" => CliCommand::Follow(crate::follow::Options {
             file: PathBuf::from(&positionals[0]),
@@ -1644,6 +1917,7 @@ mod tests {
                 "repo",
                 "running",
                 "self",
+                "shared",
                 "tab",
                 "title",
                 "window"
@@ -1861,6 +2135,9 @@ mod tests {
             CliError::CloseFailed(String::new()),
             CliError::LastVisiblePane(String::new()),
             CliError::MinimizeFailed(String::new()),
+            CliError::NotShared(String::new()),
+            CliError::ReadFailed(String::new()),
+            CliError::SendFailed(String::new()),
         ];
         assert_eq!(errors.len(), ERRORS.len());
         for (error, spec) in errors.iter().zip(ERRORS) {
@@ -2316,6 +2593,146 @@ mod tests {
         );
     }
 
+    /// Read and send parse from the command line, cross the wire and read back; bad line counts and an empty send
+    /// are refused on both sides.
+    #[test]
+    fn read_and_send_parse_and_cross_the_wire() {
+        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_args(&argv(&["read", "7"])),
+            Ok(CliCommand::Read {
+                target: 7,
+                lines: None,
+                json: false
+            })
+        );
+        assert_eq!(
+            parse_args(&argv(&["read", "7", "--lines", "200", "--json"])),
+            Ok(CliCommand::Read {
+                target: 7,
+                lines: Some(200),
+                json: true
+            })
+        );
+        for bad in [
+            &["read"][..],
+            &["read", "x"],
+            &["read", "7", "--lines", "0"],
+            &["read", "7", "--lines", "10001"],
+        ] {
+            assert_eq!(
+                parse_args(&argv(bad)).map_err(|e| e.code()),
+                Err("usage"),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            parse_args(&argv(&["send", "7", "--enter", "--", "cargo", "test"])),
+            Ok(CliCommand::Send {
+                target: 7,
+                text: "cargo test".into(),
+                enter: true
+            })
+        );
+        assert_eq!(
+            parse_args(&argv(&["send", "7", "--enter"])),
+            Ok(CliCommand::Send {
+                target: 7,
+                text: String::new(),
+                enter: true
+            })
+        );
+        assert_eq!(
+            parse_args(&argv(&["send", "7"])).map_err(|e| e.code()),
+            Err("usage")
+        );
+
+        let send = Op::Send {
+            target: 7,
+            text: "ls\n".into(),
+            enter: false,
+        };
+        let request = parse_request(&request_line(TOKEN, 3, &send), TOKEN).unwrap();
+        assert_eq!((request.pane, request.op), (3, send));
+        let read = Op::Read {
+            target: 7,
+            lines: Some(5),
+        };
+        let request = parse_request(&request_line(TOKEN, 3, &read), TOKEN).unwrap();
+        assert_eq!((request.pane, request.op), (3, read));
+        for refused in [
+            Op::Read {
+                target: 7,
+                lines: Some(0),
+            },
+            Op::Send {
+                target: 7,
+                text: String::new(),
+                enter: false,
+            },
+        ] {
+            assert_eq!(
+                parse_request(&request_line(TOKEN, 3, &refused), TOKEN).map_err(|e| e.code()),
+                Err("malformed_request")
+            );
+        }
+
+        assert_eq!(
+            parse_reply(&text_reply("$ ls\n")),
+            Ok(Reply::Text("$ ls\n".into()))
+        );
+        assert_eq!(
+            parse_reply(&error_reply(&CliError::NotShared(
+                "pane 7 is not shared".into()
+            )))
+            .map_err(|e| e.code()),
+            Err("not_shared")
+        );
+    }
+
+    /// The agent token reads and sends only, always as the outside caller whatever pane it names; the run's token
+    /// works beside it, and without an agent token nothing else gets in.
+    #[test]
+    fn the_agent_token_only_reads_and_sends_from_outside() {
+        const AGENT: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        let read = Op::Read {
+            target: 7,
+            lines: None,
+        };
+        let request = parse_request_with(&request_line(AGENT, 3, &read), TOKEN, AGENT).unwrap();
+        assert_eq!((request.pane, request.op), (OUTSIDE, read.clone()));
+        let send = Op::Send {
+            target: 7,
+            text: "ls".into(),
+            enter: true,
+        };
+        let request = parse_request_with(&request_line(AGENT, 3, &send), TOKEN, AGENT).unwrap();
+        assert_eq!(request.pane, OUTSIDE);
+        for op in [
+            Op::List,
+            Op::Close { target: 7 },
+            Op::Minimize { target: None },
+            open(None, None, &["sh"], None),
+        ] {
+            assert_eq!(
+                parse_request_with(&request_line(AGENT, 3, &op), TOKEN, AGENT)
+                    .map_err(|e| e.code()),
+                Err("not_shared"),
+                "{op:?}"
+            );
+        }
+        let request = parse_request_with(&request_line(TOKEN, 3, &read), TOKEN, AGENT).unwrap();
+        assert_eq!(request.pane, 3);
+        assert_eq!(
+            parse_request(&request_line(AGENT, 3, &read), TOKEN).map_err(|e| e.code()),
+            Err("bad_token")
+        );
+        assert_eq!(
+            parse_request_with(&request_line("", 3, &read), TOKEN, "").map_err(|e| e.code()),
+            Err("bad_token")
+        );
+    }
+
     /// Describe outside a pane, Describe one command, Describe an unknown command: the output matches the golden
     /// file (the version stands in as `<version>`), one command describes only itself, and an unknown one is a
     /// usage error.
@@ -2332,8 +2749,8 @@ mod tests {
         assert_eq!(one["commands"][0]["name"], "open");
         let list = &all["commands"][1];
         assert_eq!(list["name"], "list");
-        // Describe intents: the four intents, also when describing one command.
-        assert_eq!(all["intents"].as_array().map(Vec::len), Some(4));
+        // Describe intents: the six intents, also when describing one command.
+        assert_eq!(all["intents"].as_array().map(Vec::len), Some(6));
         assert_eq!(one["intents"], all["intents"]);
         // Describe list: its JSON output's schema names the pane fields.
         let pane = &list["output"]["json"]["oneOf"][0]["properties"]["panes"]["items"];
@@ -2353,10 +2770,11 @@ mod tests {
                 "tab",
                 "key",
                 "opened_by_you",
-                "minimized"
+                "minimized",
+                "shared"
             ])
         );
-        for name in ["open", "list"] {
+        for name in ["open", "list", "read"] {
             let spec = command(name).unwrap();
             assert!(spec.options.iter().any(|o| o.name == "--json"), "{name}");
             assert!(spec.output_schema.is_some(), "{name}");
