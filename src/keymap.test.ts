@@ -228,6 +228,103 @@ describe("focusAction", () => {
   });
 });
 
+/**
+ * Every kind of shortcut that claims an event, by name, in the order the page's key handler asks them, where the
+ * first one wins.
+ */
+function claims(event: KeyChord, platform: Platform): string[] {
+  const all: [string, unknown][] = [
+    ["layout", layoutAction(event, platform)],
+    ["focus", focusAction(event, platform)],
+    ["tab", tabAction(event, platform)],
+    ["attention", attentionShortcut(event, platform)],
+    ["settings", settingsShortcut(event, platform)],
+    ["shortcuts", shortcutsShortcut(event, platform)],
+    ["minimize", minimizeAction(event, platform)],
+    ["zen", zenAction(event, platform)],
+    ["pane", paneAction(event, platform)],
+    ["zoom", zoomAction(event, platform)],
+    ["find", findAction(event, platform)],
+    ["clipboard", clipboardAction(event, platform)],
+  ];
+  return all.filter(([, action]) => action !== null).map(([name]) => name);
+}
+
+// A Finnish Mac types ] with ⌥9, [ with ⌥8, } with ⇧⌥9, { with ⇧⌥8 and / with ⇧7; with ⌘ held, WebKit's `key` is the
+// character typed and `code` the physical key. Its US ] and [ keys type ¨ and å.
+const finnishMac: [string, KeyChord, string, unknown][] = [
+  ["⌥⌘9 (⌘]) focuses the next pane", chord("]", { metaKey: true, altKey: true, code: "Digit9" }), "focus", "next"],
+  ["⌥⌘8 (⌘[) focuses the previous pane", chord("[", { metaKey: true, altKey: true, code: "Digit8" }), "focus", "previous"],
+  ["⌘¨, the US ] key, still focuses the next pane", chord("¨", { metaKey: true, code: "BracketRight" }), "focus", "next"],
+  ["⌘å, the US [ key, still focuses the previous pane", chord("å", { metaKey: true, code: "BracketLeft" }), "focus", "previous"],
+  ["⇧⌥⌘9 (⇧⌘]) shows the next tab", chord("}", { metaKey: true, altKey: true, shiftKey: true, code: "Digit9" }), "tab", "next"],
+  ["⇧⌥⌘8 (⇧⌘[) shows the previous tab", chord("{", { metaKey: true, altKey: true, shiftKey: true, code: "Digit8" }), "tab", "previous"],
+  ["⌃⇧⌥⌘9 (⌃⇧⌘]) moves the pane to the next tab",
+    chord("}", { ctrlKey: true, metaKey: true, altKey: true, shiftKey: true, code: "Digit9" }), "tab", "moveNext"],
+  ["⌃⇧⌥⌘8 (⌃⇧⌘[) moves the pane to the previous tab",
+    chord("{", { ctrlKey: true, metaKey: true, altKey: true, shiftKey: true, code: "Digit8" }), "tab", "movePrevious"],
+  ["⇧⌘7 (⌘/) opens the Keyboard Shortcuts sheet", chord("/", { metaKey: true, shiftKey: true, code: "Digit7" }), "shortcuts", "shortcuts"],
+];
+
+describe("Bracket typed with Option", () => {
+  it.each(finnishMac)("Finnish Mac: %s, and nothing else claims it", (_name, event, kind, expected) => {
+    const actual = kind === "focus" ? focusAction(event, "macos") : kind === "tab" ? tabAction(event, "macos") : shortcutsShortcut(event, "macos");
+    expect(actual).toEqual(expected);
+    expect(claims(event, "macos")).toEqual([kind]);
+  });
+
+  it.each([
+    ["⌥⌘ with the US ] key, which types ‘, is not a focus key", chord("‘", { metaKey: true, altKey: true, code: "BracketRight" })],
+    ["⌥⌘9 typing ª on a US Mac is not a focus key", chord("ª", { metaKey: true, altKey: true, code: "Digit9" })],
+    ["⌥9 without ⌘ types ] into the shell", chord("]", { altKey: true, code: "Digit9" })],
+    ["⇧⌥⌘T is not the new tab key", chord("ˇ", { metaKey: true, altKey: true, shiftKey: true, code: "KeyT" })],
+  ])("macOS: %s", (_name, event) => {
+    expect(focusAction(event, "macos")).toBeNull();
+    expect(tabAction(event, "macos")).toBeNull();
+  });
+
+  it.each([
+    ["Dvorak ⌘= on the US ] key zooms in", chord("=", { metaKey: true, code: "BracketRight" }), "zoom"],
+    ["Dvorak ⌘/ on the US [ key opens the sheet", chord("/", { metaKey: true, code: "BracketLeft" }), "shortcuts"],
+    ["German ⌘+ on the US ] key zooms in", chord("+", { metaKey: true, code: "BracketRight" }), "zoom"],
+  ])("macOS: the character wins over the place: %s", (_name, event, kind) => {
+    expect(claims(event, "macos")).toEqual([kind]);
+  });
+
+  it("Dvorak ⌘] on the US = key focuses the next pane, ahead of the zoom key read by place", () => {
+    expect(claims(chord("]", { metaKey: true, code: "Equal" }), "macos")[0]).toBe("focus");
+    expect(focusAction(chord("]", { metaKey: true, code: "Equal" }), "macos")).toBe("next");
+  });
+
+  it.each([
+    ["AltGr+9 (Ctrl+Alt) types ] into the shell on Windows", "windows", chord("]", { ctrlKey: true, altKey: true, code: "Digit9" })],
+    ["AltGr+8 (Ctrl+Alt) types [ into the shell on Windows", "windows", chord("[", { ctrlKey: true, altKey: true, code: "Digit8" })],
+    ["AltGr+Shift+9 is no shortcut on Windows", "windows", chord("]", { ctrlKey: true, altKey: true, shiftKey: true, code: "Digit9" })],
+    ["AltGr+9 types ] into the shell on Linux", "linux", chord("]", { code: "Digit9" })],
+    ["AltGr+Shift+7 types \\ into the shell on Windows", "windows", chord("\\", { ctrlKey: true, altKey: true, code: "Digit7" })],
+    ["a dead ~ (AltGr+¨) reaches the shell on Linux", "linux", chord("Dead", { code: "BracketRight" })],
+  ] as [string, Platform, KeyChord][])("%s", (_name, platform, event) => {
+    expect(claims(event, platform)).toEqual([]);
+  });
+
+  it.each([
+    ["Ctrl+Shift+¨, the US ] key, focuses the next pane on a Finnish Linux keyboard", "linux", chord("^", { ctrlKey: true, shiftKey: true, code: "BracketRight" }), "next"],
+    ["Ctrl+Shift+å, the US [ key, focuses the previous pane on Windows", "windows", chord("Å", { ctrlKey: true, shiftKey: true, code: "BracketLeft" }), "previous"],
+    ["Dvorak Ctrl+Shift+] on the US = key focuses the next pane on Linux", "linux", chord("}", { ctrlKey: true, shiftKey: true, code: "Equal" }), "next"],
+  ] as [string, Platform, KeyChord, FocusAction][])("%s", (_name, platform, event, expected) => {
+    expect(focusAction(event, platform)).toBe(expected);
+    expect(claims(event, platform)[0]).toBe("focus");
+  });
+
+  it("Dvorak Ctrl+Shift+/ on the US [ key opens the sheet on Linux", () => {
+    expect(claims(chord("?", { ctrlKey: true, shiftKey: true, code: "BracketLeft" }), "linux")).toEqual(["shortcuts"]);
+  });
+
+  it("Ctrl+Shift+7, which types / on a Finnish keyboard, opens the sheet on Windows and nothing else claims it", () => {
+    expect(claims(chord("/", { ctrlKey: true, shiftKey: true, code: "Digit7" }), "windows")).toEqual(["shortcuts"]);
+  });
+});
+
 describe("indexHintKey", () => {
   const key = (type: string, k: string, mods: Partial<Omit<KeyChord, "key">> = {}) => ({ ...chord(k, mods), type });
 
