@@ -669,6 +669,7 @@ export class Panes {
     const place = session === undefined ? undefined : this.places.get(session);
     const { width, height } = host.getBoundingClientRect();
     const next = host.nextSibling;
+    pane.terminal?.repaint();
     return {
       command: this.badgeText(entry),
       repository: place ? placeLabel(place) : "",
@@ -1548,6 +1549,7 @@ export class Panes {
     tab.add(pane, focus, at);
     // Without motion the grid does not refit its terminals; this one has held its size since it was minimized.
     if (prefersReducedMotion() && !tab.holds(pane)) pane.terminal?.releaseSize(true);
+    pane.terminal?.repaint();
     if (focus) {
       this.markFocused(tab, tab.panes.indexOf(pane));
       if (tab.shown) give(pane);
@@ -2036,8 +2038,11 @@ export class Panes {
     }
     const focus = focusAction(event, this.platform, altFocuses);
     if (focus) {
-      // In the macOS app ⌥⌘+arrow, ⌘] and ⌘[ come from the Shell menu; here those keys are only kept from the shell.
-      if (!this.viaMenu() && event.type === "keydown") {
+      // In the macOS app ⌥⌘+arrow comes from the Shell menu; here it is only kept from the shell. The page carries out
+      // ⌘] and ⌘[ itself, and cancelling them keeps the menu from acting again: the menu reads the character typed with
+      // exactly its own modifiers, so it misses layouts that type the brackets with ⌥ (⌥⌘9 on a Finnish Mac).
+      const viaMenu = this.viaMenu() && typeof focus === "object";
+      if (!viaMenu && event.type === "keydown") {
         event.preventDefault();
         this.actFocus(focus);
       }
@@ -2045,9 +2050,10 @@ export class Panes {
     }
     const tab = tabAction(event, this.platform);
     if (tab) {
-      // In the macOS app the ⇧⌘ and ⌃⇧⌘ tab keys come from the Shell menu, so here they are only kept from the shell;
-      // Ctrl+Tab has no menu item, so the page carries it out.
-      const viaMenu = this.viaMenu() && event.key !== "Tab";
+      // In the macOS app ⇧⌘T comes from the Shell menu; here it is only kept from the shell. The page carries out the
+      // other tab keys itself, as the menu would miss layouts that type the brackets with ⌥, and cancelling them keeps
+      // the menu from acting again.
+      const viaMenu = this.viaMenu() && tab === "new";
       if (!viaMenu && event.type === "keydown") {
         event.preventDefault();
         this.actTab(tab);
@@ -2070,8 +2076,9 @@ export class Panes {
       return true;
     }
     if (shortcutsShortcut(event, this.platform)) {
-      // In the macOS app the Help menu's ⌘/ opens the sheet; here the key is only kept from the shell.
-      if (!this.viaMenu() && event.type === "keydown") {
+      // The page opens the sheet itself, in the macOS app too, where the Help menu's ⌘/ would miss layouts that type /
+      // with ⇧ (⇧⌘7 on a Finnish Mac); cancelling the key keeps the menu from opening it again.
+      if (event.type === "keydown") {
         event.preventDefault();
         this.openShortcuts();
       }

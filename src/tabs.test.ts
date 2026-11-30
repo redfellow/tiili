@@ -58,6 +58,48 @@ describe("Tab.add", () => {
   });
 });
 
+describe("Theme changed while hidden", () => {
+  /** Tab `t`'s panes with a terminal that counts its redraws. */
+  const withTerminals = (t: Tab) =>
+    t.panes.map((pane) => {
+      const terminal = { holdSize: vi.fn(), releaseSize: vi.fn(), repaint: vi.fn() };
+      pane.terminal = terminal as unknown as Pane["terminal"];
+      return terminal;
+    });
+
+  it("Theme changed while hidden: the panes Zen hid redraw when Zen ends, the Zen pane does not", () => {
+    const t = tabWith(3);
+    t.setZen(2);
+    const [first, second, third] = withTerminals(t);
+    t.setZen(undefined);
+    expect(first?.repaint).toHaveBeenCalledOnce();
+    expect(third?.repaint).toHaveBeenCalledOnce();
+    expect(second?.repaint).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("Theme changed while hidden: the pane Zen moves to redraws", () => {
+    const t = tabWith(2);
+    t.setZen(1);
+    const [first, second] = withTerminals(t);
+    t.setZen(2);
+    expect(second?.repaint).toHaveBeenCalledOnce();
+    expect(first?.repaint).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("Theme changed while hidden: a tab shown again redraws its panes on screen, not those Zen hides", () => {
+    const t = tabWith(2);
+    t.setZen(1);
+    t.hide();
+    const [first, second] = withTerminals(t);
+    t.show();
+    expect(first?.repaint).toHaveBeenCalledOnce();
+    expect(second?.repaint).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("Pane close icon", () => {
   it.each<[string, number, boolean]>([
     ["One pane: it shows no close icon", 1, true],

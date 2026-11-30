@@ -86,12 +86,17 @@ const MODIFIERS: Modifier[] = ["ctrl", "shift", "alt", "meta"];
 const MODIFIER_SETS: Modifier[][] = Array.from({ length: 16 }, (_, bits) => MODIFIERS.filter((_, i) => bits & (1 << i)));
 const PLATFORMS: Platform[] = ["macos", "windows", "linux"];
 
-function event(code: string, mods: readonly Modifier[]): KeyChord {
+/** What a US Mac's printable keys type with ⌥ held, which is never their own character (⌥] types ‘), stood in for. */
+const MAC_OPTION_CHARACTER = "◊";
+
+function event(code: string, mods: readonly Modifier[], platform: Platform): KeyChord {
   const entry = KEYS.find(([c]) => c === code);
   if (!entry) throw new Error(`no key with code ${code} in the test's key list`);
+  const typed = mods.includes("shift") ? entry[2] : entry[1];
+  const optioned = platform === "macos" && mods.includes("alt") && typed.length === 1 && typed !== " ";
   return {
     code,
-    key: mods.includes("shift") ? entry[2] : entry[1],
+    key: optioned ? MAC_OPTION_CHARACTER : typed,
     ctrlKey: mods.includes("ctrl"),
     shiftKey: mods.includes("shift"),
     altKey: mods.includes("alt"),
@@ -112,7 +117,7 @@ describe("SHORTCUTS against the keymap", () => {
     const missing: string[] = [];
     for (const [code] of KEYS) {
       for (const mods of MODIFIER_SETS) {
-        const action = keymapAction(event(code, mods), platform);
+        const action = keymapAction(event(code, mods, platform), platform);
         if (action === null) continue;
         const listed = keysFor(platform).some(
           (s) => s.action === action && s.keys?.chords.some((c) => sameChord(c, code, mods)),
@@ -127,7 +132,7 @@ describe("SHORTCUTS against the keymap", () => {
     const wrong: string[] = [];
     for (const { action, keys } of keysFor(platform)) {
       for (const c of keys?.chords ?? []) {
-        const got = keymapAction(event(c.code, c.mods), platform);
+        const got = keymapAction(event(c.code, c.mods, platform), platform);
         if (got !== action) wrong.push(`${[...c.mods, c.code].join("+")}: listed ${action}, keymap ${got}`);
       }
     }
