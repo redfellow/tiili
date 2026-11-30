@@ -386,7 +386,7 @@ A new tab SHALL open beside the shown tab with one pane in the focused pane's fo
 - **THEN** a new tab opens beside it with a fresh pane and is shown, and the first tab keeps its pane
 
 ### Requirement: Tab shortcuts
-New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items, and the brackets SHALL be read by the character typed as well as by the US bracket keys, so a layout that types them with Option works too (⇧⌥⌘9 is ⇧⌘] on a Finnish Mac). No key SHALL reach the shell.
+New tab SHALL be ⇧⌘T on macOS and Ctrl+Alt+Shift+T on Windows and Linux. Next/previous tab SHALL be ⇧⌘] / ⇧⌘[ and Ctrl+Tab / Ctrl+Shift+Tab on macOS, Ctrl+Tab / Ctrl+Shift+Tab and Ctrl+PageDown / Ctrl+PageUp elsewhere, wrapping. Moving the focused pane to the next/previous tab SHALL be ⌃⇧⌘] / ⌃⇧⌘[ and Ctrl+Shift+PageDown / Ctrl+Shift+PageUp. On macOS they SHALL be Shell menu items, and the brackets SHALL be read by the character typed as well. No key SHALL reach the shell.
 
 #### Scenario: Next tab
 - **WHEN** a Linux window has two tabs and the user presses Ctrl+PageDown on the second
