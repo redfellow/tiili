@@ -172,8 +172,10 @@ No signing. The `.AppImage` and `.deb` are built unsigned.
 - **Windows**: the setup `.exe` (`tiili_<version>_x64-setup.exe`) is built with NSIS, downloaded by Tauri on
   the first build. Unsigned installers trigger a
   SmartScreen warning.
-- **Linux**: needs webkit2gtk and the AppImage tools on the build host. Build on the oldest distribution you
-  want to support (glibc is linked dynamically), such as Ubuntu 22.04.
+- **Linux**: needs webkit2gtk and the AppImage tools on the build host. glibc is linked dynamically, so the
+  installers run on the build host's distribution and newer. Releases build on Ubuntu 24.04 (glibc 2.39), whose
+  WebKitGTK the AppImage bundles: 2.52 there, where Ubuntu 22.04 only has 2.50, whose dead-key input on Wayland
+  needed a workaround (#284). Ubuntu 22.04 and Debian 12 are no longer supported.
 
 ## New Window from the Dock or taskbar
 
@@ -235,7 +237,7 @@ The tag starts `.github/workflows/release.yml`:
 1. It fails unless the tag is a `vX.Y.Z` version.
 2. It creates a draft GitHub Release for the tag with notes from the promotions since the previous tag
    (`scripts/release-notes.mjs`), or reuses the draft if it exists.
-3. It builds on `macos-latest`, `windows-latest` and `ubuntu-22.04` with `npm ci` and `npm run bundle`, and
+3. It builds on `macos-latest`, `windows-latest` and `ubuntu-24.04` with `npm ci` and `npm run bundle`, and
    uploads the `.dmg`, the setup `.exe`, the `.AppImage` and the `.deb` to the draft.
 
 Signing stays off until its secrets exist. The workflow copies each macOS signing secret (`APPLE_CERTIFICATE`,
