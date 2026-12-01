@@ -39,6 +39,13 @@ brick: each pane is a brick, the window is the wall.
   Right-click works too.
 - **Themes and fonts.** tiili Light and Dark, Savi, Muratti, Koski, Laasti, Solarized, Gruvbox, Nord and Dracula,
   previewed as you pick. Any installed font, with ligatures, weights, line height and spacing.
+- **Zen, tabs and minimize.** Zen shows one pane alone while the rest keep running, tabs give each set of panes its
+  own layout, and Minimize tucks a pane into a brick badge you can peek at. See [Working with panes](#working-with-panes).
+- **Knows which pane needs you.** A pane that rings the bell or sends a notification gets a brick on its title, and
+  ⌘J (Ctrl+Shift+J) goes to the oldest.
+- **Asks before it closes.** Closing a pane, tab or window that still runs a build, a server or an agent asks first.
+- **Every shortcut in one sheet.** ⌘/ (Ctrl+Shift+/) opens a searchable list of the keys, as your settings have them.
+- **Your shell.** Settings › General picks the shell new panes start, whatever the system default is.
 - **Heynote scratchpad.** The note button next to **+** opens [Heynote](https://heynote.com) in a pane of its own,
   with notes saved as plain files. Its currency conversion fetches rates from Heynote's server.
 - **Small and native.** Tauri 2 and xterm.js, around 10 MB, no Electron. It reopens where you left the window, and
@@ -225,6 +232,11 @@ claude mcp add --scope user tiili -- ~/Applications/tiili.AppImage mcp
 
 `tiili mcp` finds the running app through a file only your user can read, and can never reach a pane you have not
 shared.
+
+To let an agent look at a pane or type into it, right-click the pane and choose **Share with Agents**; its chip says
+"shared with agents" until its program ends. `tiili read PANE` prints the pane's text and `tiili send PANE -- TEXT`
+types into it, from your own panes, panes you opened and shared ones. For an agent outside tiili, such as Claude in
+the desktop app, `tiili mcp` serves the shared panes over MCP.
 
 Settings → Integrations can also give each subagent a pane of its own beside the agent that started it, showing its
 work as it happens and closing when it is done: **Claude Code subagent panes** and **Oh My Pi subagent panes**. See
