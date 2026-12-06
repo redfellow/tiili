@@ -222,6 +222,8 @@ struct OwnersState {
     pending: HashSet<(SessionId, String)>,
     /// The panes the user shared with agents: any pane may read them and type into them.
     shared: HashSet<SessionId>,
+    /// The panes an agent outside tiili opened: such an agent may close them while they stay shared.
+    outside: HashSet<SessionId>,
 }
 
 /// Which pane opened which with `tiili open`, and with what key, for as long as both live. Kept only in memory: a
@@ -249,6 +251,14 @@ impl PaneOwners {
         live: impl Fn(SessionId) -> bool,
         open: impl FnOnce() -> OpenResult,
     ) -> Result<(SessionId, bool), String> {
+        if caller == OUTSIDE {
+            // An agent outside tiili owns no pane it opens: it reaches the pane only while it is shared.
+            let id = open()?;
+            if live(id) {
+                self.lock().outside.insert(id);
+            }
+            return Ok((id, false));
+        }
         let Some(key) = key else {
             let id = open()?;
             if live(id) {
@@ -303,7 +313,8 @@ impl PaneOwners {
         result.map(|id| (id, false))
     }
 
-    /// Whether `caller` may close `target`: it must be `live` and opened by `caller`.
+    /// Whether `caller` may close `target`: it must be `live` and opened by `caller`. An agent outside tiili may
+    /// close a pane any such agent opened, while it is shared with agents.
     fn check_close(
         &self,
         caller: SessionId,
@@ -313,7 +324,21 @@ impl PaneOwners {
         if !live(target) {
             return Err(CliError::NoSuchPane(format!("no open pane {target}")));
         }
-        match self.lock().owners.get(&target) {
+        let state = self.lock();
+        if caller == OUTSIDE {
+            return if !state.outside.contains(&target) {
+                Err(CliError::NotOpenedByYou(format!(
+                    "pane {target} was not opened by an agent outside tiili"
+                )))
+            } else if !state.shared.contains(&target) {
+                Err(CliError::NotShared(format!(
+                    "pane {target} is not shared with agents"
+                )))
+            } else {
+                Ok(())
+            };
+        }
+        match state.owners.get(&target) {
             Some(owner) if owner.by == caller => Ok(()),
             _ => Err(CliError::NotOpenedByYou(format!(
                 "pane {target} was not opened by this pane"
@@ -391,6 +416,7 @@ impl PaneOwners {
         let mut state = self.lock();
         state.owners.retain(|pane, o| *pane != id && o.by != id);
         state.shared.remove(&id);
+        state.outside.remove(&id);
     }
 }
 
@@ -580,14 +606,10 @@ impl Handler for AppHandler {
                 },
             )
         };
-        // An agent outside tiili owns no pane it opens: it reaches the pane only while it is shared.
-        let opened = if caller == OUTSIDE {
-            (ask()?, false)
-        } else {
-            self.0
-                .state::<PaneOwners>()
-                .open(caller, key, |id| self.live(id), ask)?
-        };
+        let opened = self
+            .0
+            .state::<PaneOwners>()
+            .open(caller, key, |id| self.live(id), ask)?;
         if let (id, false) = opened {
             // A pane that has already ended is not remembered.
             if self.live(id) {
@@ -1014,6 +1036,8 @@ mod tests {
         },
         /// Pane `0`'s command exits; tiili forgets it.
         Die(SessionId),
+        /// The user shares pane `0` with agents (`true`) or stops sharing it.
+        Share(SessionId, bool),
         /// `caller` closes `target`; expect `Ok` or the error code.
         Close {
             caller: SessionId,
@@ -1078,6 +1102,9 @@ mod tests {
                 Die(id) => {
                     live.lock().unwrap().remove(id);
                     owners.forget(*id);
+                }
+                Share(id, shared) => {
+                    owners.set_shared(*id, *shared);
                 }
                 Close {
                     caller,
@@ -1186,6 +1213,21 @@ mod tests {
                     Minimize { caller: 1, target: Some(77), expect: Err("no_such_pane") },
                     Die(10),
                     Minimize { caller: 1, target: Some(10), expect: Err("no_such_pane") },
+                ],
+            ),
+            (
+                "Outside opens: an agent outside tiili closes a pane such an agent opened, only while it is shared",
+                &[
+                    Open { caller: OUTSIDE, key: None, gives: 10, expect: (10, false) },
+                    Share(10, true),
+                    Close { caller: 2, target: 10, expect: Err("not_opened_by_you") },
+                    Close { caller: OUTSIDE, target: 2, expect: Err("not_opened_by_you") },
+                    Share(10, false),
+                    Close { caller: OUTSIDE, target: 10, expect: Err("not_shared") },
+                    Share(10, true),
+                    Close { caller: OUTSIDE, target: 10, expect: Ok(()) },
+                    Die(10),
+                    Close { caller: OUTSIDE, target: 10, expect: Err("no_such_pane") },
                 ],
             ),
             (

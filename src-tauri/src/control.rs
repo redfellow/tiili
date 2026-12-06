@@ -10,9 +10,10 @@
 //! failures one, [`ERRORS`].
 //!
 //! An agent outside any pane (`tiili mcp`) sends the agent token from the app's discovery file instead of the run's
-//! token: with it, only `read`, `send` and an `open` without a key are taken, as from caller [`OUTSIDE`], so reads and
-//! sends reach only the panes the user shared with agents. Its `open` goes to the focused window, and the window
-//! takes it only while the user shares every pane with agents, so the pane it opens is shared too.
+//! token: with it, only `read`, `send`, an `open` without a key and `close` are taken, as from caller [`OUTSIDE`], so
+//! reads and sends reach only the panes the user shared with agents. Its `open` goes to the focused window, and the
+//! window takes it only while the user shares every pane with agents, so the pane it opens is shared too. Its `close`
+//! reaches only a pane an agent outside tiili opened, while that pane is still shared.
 //!
 //! One request needs no token: `{"protocol":1,"op":"panes"}` lists every pane of every window, read-only, for other
 //! apps on this machine (a session list such as Piippu) to learn which project and window a pane is in. Only the
@@ -33,7 +34,7 @@ pub const TOKEN_VAR: &str = "TIILI_TOKEN";
 pub const PANE_VAR: &str = "TIILI_PANE";
 
 /// The caller a request with the agent token comes from: no pane, as session ids start at 1. It owns no pane, not even
-/// one it opened, and is none, so it reaches only shared panes.
+/// one it opened, and is none, so it reaches only shared panes, and closes only shared ones it opened.
 pub const OUTSIDE: SessionId = 0;
 
 /// What a request asks for.
@@ -410,8 +411,8 @@ pub fn parse_request(line: &str, token: &str) -> Result<Request, CliError> {
     parse_request_with(line, token, "")
 }
 
-/// [`parse_request`], also taking this run's `agent` token, with which only a read, a send or an open without a key is
-/// taken, from caller [`OUTSIDE`] whatever pane the request names.
+/// [`parse_request`], also taking this run's `agent` token, with which only a read, a send, an open without a key or a
+/// close is taken, from caller [`OUTSIDE`] whatever pane the request names.
 pub fn parse_request_with(line: &str, token: &str, agent: &str) -> Result<Request, CliError> {
     let value: serde_json::Value =
         serde_json::from_str(line).map_err(|e| CliError::Malformed(e.to_string()))?;
@@ -438,10 +439,10 @@ pub fn parse_request_with(line: &str, token: &str, agent: &str) -> Result<Reques
     if outside {
         if !matches!(
             body.op,
-            Op::Read { .. } | Op::Send { .. } | Op::Open { key: None, .. }
+            Op::Read { .. } | Op::Send { .. } | Op::Open { key: None, .. } | Op::Close { .. }
         ) {
             return Err(CliError::NotShared(
-                "an agent outside tiili may only open panes, and read and type into panes shared with agents"
+                "an agent outside tiili may only open and close panes, and read and type into panes shared with agents"
                     .into(),
             ));
         }
@@ -2694,10 +2695,10 @@ mod tests {
         );
     }
 
-    /// The agent token reads, sends and opens without a key only, always as the outside caller whatever pane it
-    /// names; the run's token works beside it, and without an agent token nothing else gets in.
+    /// The agent token reads, sends, opens without a key and closes only, always as the outside caller whatever pane
+    /// it names; the run's token works beside it, and without an agent token nothing else gets in.
     #[test]
-    fn the_agent_token_only_reads_sends_and_opens_from_outside() {
+    fn the_agent_token_only_reads_sends_opens_and_closes_from_outside() {
         const AGENT: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
         let read = Op::Read {
             target: 7,
@@ -2715,9 +2716,11 @@ mod tests {
         let opened = open(Some("/work"), Some("omp"), &["omp"], Some("/bin"));
         let request = parse_request_with(&request_line(AGENT, 3, &opened), TOKEN, AGENT).unwrap();
         assert_eq!((request.pane, request.op), (OUTSIDE, opened));
+        let close = Op::Close { target: 7 };
+        let request = parse_request_with(&request_line(AGENT, 3, &close), TOKEN, AGENT).unwrap();
+        assert_eq!((request.pane, request.op), (OUTSIDE, close));
         for op in [
             Op::List,
-            Op::Close { target: 7 },
             Op::Minimize { target: None },
             keyed("omp", &["omp"]),
         ] {
