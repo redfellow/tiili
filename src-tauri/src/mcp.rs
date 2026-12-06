@@ -1,9 +1,9 @@
 //! `tiili mcp`: a Model Context Protocol server on stdin and stdout, for coding agents that do not run in a tiili
-//! pane (Claude Code in a desktop app, an editor's agent). It offers four tools: `list_panes`, `read_pane`,
-//! `send_to_pane` and `open_pane`. It finds the running app through the discovery file the app writes (see
-//! [`crate::control_server::ControlServer::advertise`]) and sends that file's agent token, with which the app takes
-//! only reads and sends of panes the user shared with agents from the pane's menu, and opens while the user shares
-//! every pane with agents.
+//! pane (Claude Code in a desktop app, an editor's agent). It offers five tools: `list_panes`, `read_pane`,
+//! `send_to_pane`, `open_pane` and `close_pane`. It finds the running app through the discovery file the app writes
+//! (see [`crate::control_server::ControlServer::advertise`]) and sends that file's agent token, with which the app
+//! takes only reads and sends of panes the user shared with agents from the pane's menu, opens while the user shares
+//! every pane with agents, and closes of shared panes such an agent opened.
 //!
 //! Messages are JSON-RPC 2.0, one per line. Only what the tools need is answered: `initialize`, `ping`,
 //! `tools/list` and `tools/call`; notifications are read and ignored.
@@ -26,7 +26,7 @@ const INSTRUCTIONS: &str = "tiili is the terminal the user works in; its panes r
 agents. list_panes shows every pane; read_pane and send_to_pane work only on panes the user shared with agents \
 (shared true). For any other pane, ask the user to right-click it in tiili and choose Share with Agents. open_pane \
 starts a program in a new pane of the focused window, and works only while the user shares every pane with agents \
-(tiili's settings). Never type into a pane or start a program the user did not ask you to, and never type passwords \
+(tiili's settings); close_pane closes a pane open_pane opened, while it is still shared. Never type into a pane or start a program the user did not ask you to, and never type passwords \
 or other secrets.";
 
 /// Sends one request to the running app and reads its reply.
@@ -216,6 +216,20 @@ fn tools() -> Value {
             },
             "annotations": { "destructiveHint": true },
         },
+        {
+            "name": "close_pane",
+            "description": "Close a tiili pane that open_pane opened, ending what runs in it, without asking the user. \
+                Only while the pane is still shared with agents; a pane the user opened is never closed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pane": { "type": "integer", "description": "the pane's id, as open_pane answered it" },
+                },
+                "required": ["pane"],
+                "additionalProperties": false,
+            },
+            "annotations": { "destructiveHint": true },
+        },
     ])
 }
 
@@ -268,6 +282,10 @@ fn call(params: &Value, app: &dyn Reach) -> Value {
         "open_pane" => open(&args).and_then(|op| match app.request(&op)? {
             Reply::Opened { pane, .. } => Ok(format!("opened pane {pane}")),
             _ => Err(CliError::BadReply("tiili sent no pane".into())),
+        }),
+        "close_pane" => pane(&args).and_then(|target| {
+            app.request(&Op::Close { target })?;
+            Ok(format!("closed pane {target}"))
         }),
         _ => Err(CliError::Usage(format!("no tool {name}"))),
     };
@@ -384,7 +402,7 @@ mod tests {
                     pane: 12,
                     reused: false,
                 }),
-                Op::Send { target: 3, .. } => Ok(Reply::Done),
+                Op::Send { target: 3, .. } | Op::Close { target: 12 } => Ok(Reply::Done),
                 Op::Read { target, .. } | Op::Send { target, .. } => Err(CliError::FromApp {
                     error: Box::new(CliError::NotShared(format!(
                         "pane {target} is not shared with agents"
@@ -430,7 +448,13 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["list_panes", "read_pane", "send_to_pane", "open_pane"]
+            [
+                "list_panes",
+                "read_pane",
+                "send_to_pane",
+                "open_pane",
+                "close_pane"
+            ]
         );
     }
 
@@ -515,6 +539,8 @@ mod tests {
             ("open_pane", json!({ "command": "omp" })),
             ("open_pane", json!({ "command": ["omp"], "cwd": "work" })),
             ("open_pane", json!({ "command": ["omp"], "title": 3 })),
+            ("close_pane", json!({})),
+            ("close_pane", json!({ "pane": 0 })),
             ("frobnicate", json!({})),
         ] {
             assert_eq!(
@@ -547,6 +573,22 @@ mod tests {
                 key: None,
                 minimized: false,
             }]
+        );
+    }
+
+    #[test]
+    fn close_pane_closes_by_id_and_passes_on_a_refusal() {
+        let app = FakeApp::default();
+        let closed = tool(&app, "close_pane", json!({ "pane": 12 }));
+        assert_eq!(closed["content"][0]["text"], "closed pane 12");
+        assert!(closed.get("isError").is_none());
+        assert_eq!(
+            tool(&app, "close_pane", json!({ "pane": 4 }))["isError"],
+            true
+        );
+        assert_eq!(
+            *app.0.lock().unwrap(),
+            [Op::Close { target: 12 }, Op::Close { target: 4 }]
         );
     }
 
