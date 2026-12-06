@@ -217,8 +217,8 @@ or copy [`integrations/claude/skills/tiili-tiles/SKILL.md`](integrations/claude/
 
 ### Letting agents see and use your panes
 
-Right-click a pane and choose **Share with Agents** to let coding agents read it and type into it; its chip then says
-"shared with agents", and **Stop Sharing with Agents** takes it back. Sharing lasts until the pane's program ends.
+Right-click a pane and choose **Share with Agents** to let coding agents read it and type into it; a small robot
+then shows beside its chip, and **Stop Sharing with Agents** takes it back. Sharing lasts until the pane's program ends.
 Inside a pane, an agent uses `tiili read PANE` and `tiili send PANE --enter -- CMD`. These work on its own pane, on
 panes it opened with `tiili open`, and on panes you shared.
 
@@ -239,8 +239,8 @@ shared. While **Share every pane with agents** is ticked, its fourth tool, `open
 pane of the focused window, shared like the rest; with the box unticked, tiili refuses it. Its fifth, `close_pane`,
 closes a pane `open_pane` opened, while that pane is still shared, and never one you opened.
 
-To let an agent look at a pane or type into it, right-click the pane and choose **Share with Agents**; its chip says
-"shared with agents" until its program ends. `tiili read PANE` prints the pane's text and `tiili send PANE -- TEXT`
+To let an agent look at a pane or type into it, right-click the pane and choose **Share with Agents**; a robot shows
+beside its chip until its program ends. `tiili read PANE` prints the pane's text and `tiili send PANE -- TEXT`
 types into it, from your own panes, panes you opened and shared ones. For an agent outside tiili, such as Claude in
 the desktop app, `tiili mcp` serves the shared panes over MCP.
 
