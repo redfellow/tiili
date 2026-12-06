@@ -504,11 +504,12 @@ fn panes_need_no_token_but_list_still_does() {
 }
 
 /// An agent outside tiili: `tiili mcp` finds the app through its discovery file, private to the user, and with the
-/// agent token reads and types as the outside caller; anything else the token tries is refused before the handler.
+/// agent token reads, types and closes as the outside caller; anything else the token tries, such as listing panes,
+/// is refused before the handler.
 /// The file goes when the server does.
 #[test]
 #[ignore = "host: binds a Unix socket, which the sandbox refuses; the cargo-test-host release check runs it"]
-fn an_agent_outside_finds_the_app_and_only_reads_and_sends() {
+fn an_agent_outside_finds_the_app_and_only_reads_sends_and_closes() {
     use tiili_lib::control::OUTSIDE;
     use tiili_lib::control_server::{discovery_path, Tokens};
     use tiili_lib::mcp::{Discovered, Reach};
@@ -541,13 +542,18 @@ fn an_agent_outside_finds_the_app_and_only_reads_and_sends() {
         enter: true,
     };
     assert_eq!(app.request(&send), Ok(Reply::Done));
+    assert_eq!(app.request(&Op::Close { target: 3 }), Ok(Reply::Done));
     assert_eq!(
-        app.request(&Op::Close { target: 3 }).map_err(|e| e.code()),
+        app.request(&Op::List).map_err(|e| e.code()),
         Err("not_shared")
     );
     assert_eq!(
         *recorder.0.lock().unwrap(),
-        vec![(OUTSIDE, read), (OUTSIDE, send)]
+        vec![
+            (OUTSIDE, read),
+            (OUTSIDE, send),
+            (OUTSIDE, Op::Close { target: 3 })
+        ]
     );
 
     drop(server);
