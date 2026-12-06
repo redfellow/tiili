@@ -235,7 +235,8 @@ claude mcp add --scope user tiili -- ~/Applications/tiili.AppImage mcp
 ```
 
 `tiili mcp` finds the running app through a file only your user can read, and can never reach a pane you have not
-shared.
+shared. While **Share every pane with agents** is ticked, its fourth tool, `open_pane`, also starts a program in a new
+pane of the focused window, shared like the rest; with the box unticked, tiili refuses it.
 
 To let an agent look at a pane or type into it, right-click the pane and choose **Share with Agents**; its chip says
 "shared with agents" until its program ends. `tiili read PANE` prints the pane's text and `tiili send PANE -- TEXT`

@@ -16,6 +16,7 @@ import type {
   TabMovePayload,
   ZoomMenuId,
 } from "./backend";
+import { OUTSIDE } from "./backend";
 import { attachClipboardMenus, handleClipboardKey } from "./clipboard";
 import { confirmClose } from "./closeDialog";
 import { asksBeforeClose, closeWording, type CloseKind } from "./closeGuard";
@@ -1406,6 +1407,14 @@ export class Panes {
    * Resolves to its session; rejects when the program could not start, after removing the pane.
    */
   async openRequested(request: PaneOpenRequest): Promise<SessionId> {
+    // An agent outside tiili opens panes only while the user shares every pane with agents.
+    const outside = request.caller === OUTSIDE;
+    if (outside && !this.settings().behaviour.shareWithAgents) {
+      throw new Error(
+        "an agent outside tiili may open panes only while every pane is shared with agents: ask the user to turn on " +
+          "Share every pane with agents in tiili's settings",
+      );
+    }
     const index = tabOf(this.tabSessions(), request.caller);
     const tab = (index === undefined ? undefined : this.tabs[index]) ?? this.tab;
     const caller = this.everyPane().find((p) => p.session === request.caller);
@@ -1417,6 +1426,8 @@ export class Panes {
     const place = request.minimized ? { like: caller } : false;
     const pane = await this.openPane(tab, request.cwd ?? undefined, undefined, requested, undefined, place);
     if (pane.session === undefined) throw new Error("the pane's program did not start");
+    // Shared before the agent hears of it, so its first read reaches the pane.
+    if (outside) await this.backend.paneControl?.share(pane.session, true);
     return pane.session;
   }
 
