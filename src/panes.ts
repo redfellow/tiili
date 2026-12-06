@@ -224,6 +224,8 @@ export class Panes {
   private marks = new Map<number, AttentionMark>();
   /** Every session app-wide the user shared with agents, so `tiili read` and `tiili send` from any pane reach it. */
   private shares = new Set<SessionId>();
+  /** Whether the settings this window last applied share every pane with agents. */
+  private sharingAll: boolean;
   /** The pending state report for the next launch, once changes settle. */
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   /** The state reports in flight, one after another so an older one never lands after a newer one. */
@@ -267,6 +269,7 @@ export class Panes {
     this.holder.className = "pane-minimized-holder";
     root.append(this.holder);
     this.styleRoot(settings());
+    this.sharingAll = settings().behaviour.shareWithAgents;
   }
 
   /** Sets the pane-wide looks the stylesheet reads from `root`: hover highlight and inactive panes. */
@@ -1467,7 +1470,7 @@ export class Panes {
         host,
         this.settings,
         cwd,
-        (session) => this.onSession(pane, session),
+        (session) => this.onSession(pane, session, adopt === undefined),
         () => pane.zoom,
         (code) => this.onExit(pane, code),
         adopt,
@@ -1652,6 +1655,21 @@ export class Panes {
     );
     // A new font or Zen width changes the Zen pane's width.
     for (const tab of this.tabs) tab.sizeZen();
+    if (settings.behaviour.shareWithAgents !== this.sharingAll) {
+      this.sharingAll = settings.behaviour.shareWithAgents;
+      this.shareOpenPanes(this.sharingAll);
+    }
+  }
+
+  /** Shares every open terminal pane of this window with agents, or stops sharing them. */
+  private shareOpenPanes(shared: boolean): void {
+    const control = this.backend.paneControl;
+    if (!control) return;
+    for (const pane of this.everyPane()) {
+      const session = pane.session;
+      if (session === undefined || this.shares.has(session) === shared) continue;
+      control.share(session, shared).catch((error: unknown) => this.report(error));
+    }
   }
 
   /** A `pane-cwd` report: updates the pane running that session, or keeps it until the pane hears its id. */
@@ -1673,14 +1691,20 @@ export class Panes {
     this.scheduleSave();
   }
 
-  /** Pane `pane` now runs shell session `session`. */
-  private onSession(pane: Pane, session: number): void {
+  /**
+   * Pane `pane` now runs shell session `session`; a `started` one is new rather than moved from another window, and
+   * is shared with agents when the settings share every pane.
+   */
+  private onSession(pane: Pane, session: number, started: boolean): void {
     if (pane.session !== undefined) this.forget(pane.session);
     pane.session = session;
     if (!this.started.has(pane)) this.started.set(pane, Date.now());
     this.reportOrder();
     showPaneAttention(pane.element, pane.chip, this.marks.get(session));
     showShared(pane, this.shares);
+    if (started && this.settings().behaviour.shareWithAgents && !this.shares.has(session)) {
+      this.backend.paneControl?.share(session, true).catch((error: unknown) => this.report(error));
+    }
     if (pane === this.current()) this.showTitle();
     const place = this.places.get(session);
     if (place) this.showPlace(pane, place);

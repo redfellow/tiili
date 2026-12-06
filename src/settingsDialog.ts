@@ -692,6 +692,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const ctrlVPaste = element("input", { type: "checkbox", name: "ctrlVPaste" });
   const ctrlCCopy = element("input", { type: "checkbox", name: "ctrlCCopy" });
   const altFocusesPanes = element("input", { type: "checkbox", name: "altFocusesPanes" });
+  const shareWithAgents = element("input", { type: "checkbox", name: "shareWithAgents" });
   scrollback.setAttribute("aria-label", "Scrollback lines");
   const zenWidth = numberInput("zenWidth", ZEN_WIDTH_RANGE);
   zenWidth.setAttribute("aria-label", "Zen width in columns");
@@ -1036,6 +1037,14 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   integrationFields.querySelector("legend > span")?.after(
     element("span", { className: "settings-tag settings-tag-inline" }, "EXPERIMENTAL"));
 
+  const sharingFields = section("Sharing", undefined,
+    row("Agents", check(shareWithAgents, "Share every pane with agents"),
+      infoButton("Agents",
+        "With this on, every pane is shared with agents as it opens, including the panes tiili reopens when it " +
+        "starts, so tiili read and tiili send from any pane, and agents outside tiili, can read it and type into " +
+        "it. Ticking it shares the open panes, unticking it stops sharing them. A pane's menu still shares or " +
+        "stops sharing it alone.")));
+
   const fieldsOf: Record<SettingsTab, HTMLFieldSetElement[]> = {
     Style: styleFields,
     Typography: [fontFields],
@@ -1043,7 +1052,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     Keyboard: keyboardFields,
     Notifications: notificationFields,
     General: generalFields,
-    Integrations: [integrationFields, remoteFields],
+    Integrations: [sharingFields, integrationFields, remoteFields],
   };
   const allFields = SETTINGS_TABS.flatMap((name) => fieldsOf[name]);
   const panels = SETTINGS_TABS.map((name) => element("div",
@@ -1126,6 +1135,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     ctrlCCopy.checked = ctrlCCopies(settings.behaviour.ctrlCCopy, options.platform);
     confirmClose.set(settings.behaviour.confirmClose);
     altFocusesPanes.checked = settings.behaviour.altFocusesPanes;
+    shareWithAgents.checked = settings.behaviour.shareWithAgents;
     zenWidth.value = String(settings.zen.width);
     updatesAuto.checked = settings.updates.autoCheck;
     appIcon.set(settings.appIcon);
@@ -1165,6 +1175,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       confirmClose: confirmClose.value(),
       // On macOS the checkbox is not shown and keeps the saved value.
       altFocusesPanes: altFocusesPanes.checked,
+      shareWithAgents: shareWithAgents.checked,
     },
     zen: { width: zenWidth.valueAsNumber },
     inactive: { opacity: inactiveOpacity.input.valueAsNumber, desaturate: inactiveDesaturate.checked },
