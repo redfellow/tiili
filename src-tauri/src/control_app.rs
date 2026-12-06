@@ -23,7 +23,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::attention::{Attention, MarkInfo};
 use crate::command::Running;
 use crate::control::{
-    grid_order, place_name, AttentionRecord, CliError, PaneInfo, RepoRecord, RunningRecord,
+    grid_order, place_name, AttentionRecord, CliError, PaneInfo, RepoRecord, RunningRecord, OUTSIDE,
 };
 use crate::control_server::{ControlServer, Handler, OpenRequest};
 use crate::pty::{ControlEnv, SessionId, SessionRegistry};
@@ -533,6 +533,16 @@ impl AppHandler {
             .ok_or_else(|| format!("pane {caller} is not open in tiili"))
     }
 
+    /// The window a pane opened by an agent outside tiili goes to: the focused tiili window, else the one focused
+    /// last, else any.
+    fn outside_window(&self) -> Result<String, String> {
+        let windows = self.0.state::<WindowSessions>().labels();
+        crate::windows::focused_label(&self.0)
+            .filter(|label| windows.contains(label))
+            .or_else(|| windows.into_iter().next())
+            .ok_or_else(|| "no tiili window is open".to_string())
+    }
+
     /// Whether session `id` is still open in a window.
     fn live(&self, id: SessionId) -> bool {
         self.0.state::<WindowSessions>().owner(id).is_some()
@@ -549,28 +559,35 @@ impl Handler for AppHandler {
             key,
             minimized,
         } = request;
-        let label = self.window_of(caller)?;
-        let opened = self.0.state::<PaneOwners>().open(
-            caller,
-            key,
-            |id| self.live(id),
-            || {
-                self.0.state::<PendingOpens>().ask(
-                    &self.0,
-                    &label,
-                    PANE_OPEN_REQUEST_EVENT,
-                    |request_id| PaneOpenRequest {
-                        request_id,
-                        caller,
-                        cwd,
-                        title: title.clone(),
-                        command: command.clone(),
-                        path,
-                        minimized,
-                    },
-                )
-            },
-        )?;
+        let label = if caller == OUTSIDE {
+            self.outside_window()?
+        } else {
+            self.window_of(caller)?
+        };
+        let ask = || {
+            self.0.state::<PendingOpens>().ask(
+                &self.0,
+                &label,
+                PANE_OPEN_REQUEST_EVENT,
+                |request_id| PaneOpenRequest {
+                    request_id,
+                    caller,
+                    cwd,
+                    title: title.clone(),
+                    command: command.clone(),
+                    path,
+                    minimized,
+                },
+            )
+        };
+        // An agent outside tiili owns no pane it opens: it reaches the pane only while it is shared.
+        let opened = if caller == OUTSIDE {
+            (ask()?, false)
+        } else {
+            self.0
+                .state::<PaneOwners>()
+                .open(caller, key, |id| self.live(id), ask)?
+        };
         if let (id, false) = opened {
             // A pane that has already ended is not remembered.
             if self.live(id) {

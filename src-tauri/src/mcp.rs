@@ -1,8 +1,9 @@
 //! `tiili mcp`: a Model Context Protocol server on stdin and stdout, for coding agents that do not run in a tiili
-//! pane (Claude Code in a desktop app, an editor's agent). It offers three tools: `list_panes`, `read_pane` and
-//! `send_to_pane`. It finds the running app through the discovery file the app writes (see
+//! pane (Claude Code in a desktop app, an editor's agent). It offers four tools: `list_panes`, `read_pane`,
+//! `send_to_pane` and `open_pane`. It finds the running app through the discovery file the app writes (see
 //! [`crate::control_server::ControlServer::advertise`]) and sends that file's agent token, with which the app takes
-//! only reads and sends, and only of panes the user shared with agents from the pane's menu.
+//! only reads and sends of panes the user shared with agents from the pane's menu, and opens while the user shares
+//! every pane with agents.
 //!
 //! Messages are JSON-RPC 2.0, one per line. Only what the tools need is answered: `initialize`, `ping`,
 //! `tools/list` and `tools/call`; notifications are read and ignored.
@@ -23,8 +24,10 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 /// What the server tells the agent when it connects.
 const INSTRUCTIONS: &str = "tiili is the terminal the user works in; its panes run shells, servers, logs and other \
 agents. list_panes shows every pane; read_pane and send_to_pane work only on panes the user shared with agents \
-(shared true). For any other pane, ask the user to right-click it in tiili and choose Share with Agents. Never type \
-into a pane the user did not ask you to, and never type passwords or other secrets.";
+(shared true). For any other pane, ask the user to right-click it in tiili and choose Share with Agents. open_pane \
+starts a program in a new pane of the focused window, and works only while the user shares every pane with agents \
+(tiili's settings). Never type into a pane or start a program the user did not ask you to, and never type passwords \
+or other secrets.";
 
 /// Sends one request to the running app and reads its reply.
 pub trait Reach {
@@ -191,6 +194,28 @@ fn tools() -> Value {
             },
             "annotations": { "destructiveHint": true },
         },
+        {
+            "name": "open_pane",
+            "description": "Open a new pane in the focused tiili window running command, in folder cwd, and answer its \
+                id. The pane is shared with agents, so read_pane and send_to_pane reach it. Only while the user shares \
+                every pane with agents in tiili's settings. The command is looked up on this server's PATH.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 1,
+                        "description": "the program and its arguments, such as [\"npm\", \"run\", \"dev\"]",
+                    },
+                    "cwd": { "type": "string", "description": "the absolute folder to run it in (default: home)" },
+                    "title": { "type": "string", "description": "the pane's title (default: what runs in it)" },
+                },
+                "required": ["command"],
+                "additionalProperties": false,
+            },
+            "annotations": { "destructiveHint": true },
+        },
     ])
 }
 
@@ -240,6 +265,10 @@ fn call(params: &Value, app: &dyn Reach) -> Value {
                 if enter { " and pressed Enter" } else { "" }
             ))
         }),
+        "open_pane" => open(&args).and_then(|op| match app.request(&op)? {
+            Reply::Opened { pane, .. } => Ok(format!("opened pane {pane}")),
+            _ => Err(CliError::BadReply("tiili sent no pane".into())),
+        }),
         _ => Err(CliError::Usage(format!("no tool {name}"))),
     };
     match outcome {
@@ -252,6 +281,40 @@ fn call(params: &Value, app: &dyn Reach) -> Value {
             "isError": true,
         }),
     }
+}
+
+/// `open_pane`'s arguments as an open, with this server's `PATH`.
+fn open(args: &Value) -> Result<Op, CliError> {
+    let command: Vec<String> = args
+        .get("command")
+        .and_then(Value::as_array)
+        .and_then(|words| {
+            words
+                .iter()
+                .map(|w| w.as_str().map(str::to_string))
+                .collect()
+        })
+        .filter(|words: &Vec<String>| words.first().is_some_and(|w| !w.is_empty()))
+        .ok_or_else(|| CliError::Usage("command must be the program and its arguments".into()))?;
+    let text = |name: &str| -> Result<Option<String>, CliError> {
+        match args.get(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if !s.is_empty() => Ok(Some(s.clone())),
+            Some(_) => Err(CliError::Usage(format!("{name} must be a string"))),
+        }
+    };
+    let cwd = text("cwd")?;
+    if cwd.as_deref().is_some_and(|c| !Path::new(c).is_absolute()) {
+        return Err(CliError::Usage("cwd must be an absolute folder".into()));
+    }
+    Ok(Op::Open {
+        cwd,
+        title: text("title")?,
+        command,
+        path: std::env::var("PATH").ok(),
+        key: None,
+        minimized: false,
+    })
 }
 
 /// The `pane` argument.
@@ -317,6 +380,10 @@ mod tests {
                     },
                 ])),
                 Op::Read { target: 3, .. } => Ok(Reply::Text("$ ls\na b\n".into())),
+                Op::Open { .. } => Ok(Reply::Opened {
+                    pane: 12,
+                    reused: false,
+                }),
                 Op::Send { target: 3, .. } => Ok(Reply::Done),
                 Op::Read { target, .. } | Op::Send { target, .. } => Err(CliError::FromApp {
                     error: Box::new(CliError::NotShared(format!(
@@ -361,7 +428,10 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names, ["list_panes", "read_pane", "send_to_pane"]);
+        assert_eq!(
+            names,
+            ["list_panes", "read_pane", "send_to_pane", "open_pane"]
+        );
     }
 
     #[test]
@@ -439,6 +509,12 @@ mod tests {
             ("read_pane", json!({ "pane": 3, "lines": 0 })),
             ("send_to_pane", json!({ "pane": 3 })),
             ("send_to_pane", json!({ "pane": 0, "text": "x" })),
+            ("open_pane", json!({})),
+            ("open_pane", json!({ "command": [] })),
+            ("open_pane", json!({ "command": [""] })),
+            ("open_pane", json!({ "command": "omp" })),
+            ("open_pane", json!({ "command": ["omp"], "cwd": "work" })),
+            ("open_pane", json!({ "command": ["omp"], "title": 3 })),
             ("frobnicate", json!({})),
         ] {
             assert_eq!(
@@ -449,6 +525,29 @@ mod tests {
         }
         // Only the refused read reached the app.
         assert_eq!(app.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn open_pane_opens_with_this_servers_path_and_answers_the_pane() {
+        let app = FakeApp::default();
+        let opened = tool(
+            &app,
+            "open_pane",
+            json!({ "command": ["omp", "--resume"], "cwd": "/work", "title": "omp" }),
+        );
+        assert_eq!(opened["content"][0]["text"], "opened pane 12");
+        assert!(opened.get("isError").is_none());
+        assert_eq!(
+            *app.0.lock().unwrap(),
+            [Op::Open {
+                cwd: Some("/work".into()),
+                title: Some("omp".into()),
+                command: vec!["omp".into(), "--resume".into()],
+                path: std::env::var("PATH").ok(),
+                key: None,
+                minimized: false,
+            }]
+        );
     }
 
     #[test]
