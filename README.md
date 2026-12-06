@@ -222,6 +222,10 @@ Right-click a pane and choose **Share with Agents** to let coding agents read it
 Inside a pane, an agent uses `tiili read PANE` and `tiili send PANE --enter -- CMD`. These work on its own pane, on
 panes it opened with `tiili open`, and on panes you shared.
 
+To share every pane without asking, tick **Share every pane with agents** in Settings → Integrations. Each pane is
+then shared as it opens, the ones tiili reopens at launch included; ticking it shares the open panes and unticking it
+stops sharing them.
+
 An agent that runs outside tiili, such as Claude Code in the Claude desktop app, reaches shared panes through
 `tiili mcp`, an MCP server with the tools `list_panes`, `read_pane` and `send_to_pane`. Add it to Claude Code with
 the full path to the `tiili` command, for example:
