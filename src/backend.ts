@@ -11,6 +11,9 @@ import type { WindowEntry } from "./windowMenu";
 /** Identifies one shell session of a backend. */
 export type SessionId = number;
 
+/** The caller of a request from an agent outside tiili (`tiili mcp`): no pane, as session ids start at 1. */
+export const OUTSIDE: SessionId = 0;
+
 /** A program a pane runs directly instead of a shell, found on `path` when given, else on the app's own `PATH`. */
 export interface PaneLaunch {
   command: string[];
@@ -24,7 +27,7 @@ export interface PaneLaunch {
  */
 export interface PaneOpenRequest {
   requestId: number;
-  /** The session `tiili open` ran in, whose tab the new pane joins. */
+  /** The session `tiili open` ran in, whose tab the new pane joins, or {@link OUTSIDE} for `tiili mcp`'s open_pane. */
   caller: SessionId;
   cwd: string | null;
   title: string | null;
