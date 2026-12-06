@@ -814,10 +814,19 @@ body {
   color: var(--pane-tint-on);
 }
 
-/* A pane the user shared with agents, which `tiili read` and `tiili send` from any pane reach: said after the chip's
-   text. */
-.pane[data-shared] .pane-chip::after {
-  content: " · shared with agents";
+/* A pane the user shared with agents, which `tiili read` and `tiili send` from any pane reach: a muted robot beside
+   the chip, the same on every tint. */
+.pane-shared {
+  display: none;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  margin-left: var(--space-1);
+  color: var(--muted);
+}
+
+.pane[data-shared] .pane-shared {
+  display: flex;
 }
 
 .pane-chip[data-pulse] {

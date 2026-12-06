@@ -154,6 +154,12 @@ const CLOSE_ICON =
   '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" ' +
   'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 
+/** The mark beside the chip of a pane shared with agents: a robot's head, its antenna and its eyes. */
+const SHARED_ICON =
+  '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="9" height="7" ' +
+  'rx="1.5"/><path d="M8 2.5V5M1.75 7.5v2M14.25 7.5v2M6.25 8.25v.01M9.75 8.25v.01"/></svg>';
+
 /** A pane `tiili open` asked for: the program it runs and the title its chip shows. */
 interface Requested extends PaneLaunch {
   title?: string;
@@ -1286,6 +1292,13 @@ export class Panes {
     const title = document.createElement("div");
     title.className = "pane-title";
     const chip = createPaneChip();
+    // Shown by the stylesheet while the pane is shared with agents.
+    const shared = document.createElement("span");
+    shared.className = "pane-shared";
+    shared.title = "Shared with agents";
+    shared.setAttribute("role", "img");
+    shared.setAttribute("aria-label", "Shared with agents");
+    shared.innerHTML = SHARED_ICON;
     const minimizeButton = document.createElement("button");
     minimizeButton.type = "button";
     minimizeButton.className = "pane-minimize-toggle";
@@ -1320,7 +1333,7 @@ export class Panes {
       // Closing a pane does not focus it first: the focused pane keeps the focus.
       event.stopPropagation();
     });
-    title.append(chip, minimizeButton, zenButton, closeButton);
+    title.append(chip, shared, minimizeButton, zenButton, closeButton);
     title.addEventListener("dblclick", (event) => {
       const icons = ".pane-minimize-toggle, .pane-zen-toggle, .pane-close-toggle";
       if (event.target instanceof Element && event.target.closest(icons)) return;
