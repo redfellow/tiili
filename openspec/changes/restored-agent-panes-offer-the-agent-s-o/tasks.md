@@ -22,4 +22,4 @@
 ## 4. Integration check
 
 - [x] 4.1 Run the full tests (Rust host tests included), typecheck, lint and clippy, and drive a real omp with the extension through start, `/new`, `--profile` and `-p` against a stand-in `tiili`
-- [ ] 4.2 In a build of this branch, quit and relaunch with omp and Claude Code panes, and confirm each pane offers its own session and Up then Enter resumes it
+- [x] 4.2 In a build of this branch, quit and relaunch with omp and Claude Code panes, and confirm each pane offers its own session and Up then Enter resumes it
