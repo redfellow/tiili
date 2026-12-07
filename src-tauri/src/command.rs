@@ -2,6 +2,8 @@
 //! and Linux, the name of the pseudo-terminal's foreground process. A title counts only while the
 //! foreground process that was in front when it arrived stays there, so a stale title never lingers.
 
+use crate::resume::{Record, Resume};
+
 /// An OSC's introducer: `ESC ]`.
 const OSC: &[u8] = b"\x1b]";
 /// An unterminated OSC longer than this is dropped rather than buffered.
@@ -93,16 +95,21 @@ const MAX_COMMAND_LINE: usize = 65536;
 pub struct CommandLineScanner {
     carry: Vec<u8>,
     line: Option<String>,
+    resume: Option<Record>,
 }
 
 impl CommandLineScanner {
     /// Scans the next chunk of the shell's output.
     pub fn feed(&mut self, data: &[u8]) {
         let line = &mut self.line;
+        let resume = &mut self.resume;
         scan_osc(&mut self.carry, data, MAX_COMMAND_LINE, |body| {
             if body.starts_with(PROMPT_MARK) {
                 *line = None;
             } else if let Some(encoded) = body.strip_prefix(COMMAND_LINE) {
+                // Only a shell sends this, so the agent that recorded a resume command has left. (Not so for OSC 7:
+                // an agent that changes folder prints it too.)
+                *resume = None;
                 let decoded = std::str::from_utf8(encoded)
                     .ok()
                     .and_then(crate::cwd::base64_decode)
@@ -116,6 +123,16 @@ impl CommandLineScanner {
     pub fn line(&self) -> Option<&str> {
         self.line.as_deref()
     }
+
+    /// The resume command recorded since the shell last reported a command line.
+    pub fn resume(&self) -> Option<&Record> {
+        self.resume.as_ref()
+    }
+
+    /// Records `record`, or drops the one held.
+    pub fn set_resume(&mut self, record: Option<Record>) {
+        self.resume = record;
+    }
 }
 
 /// What runs in a pane, for the line a restored pane shows: the command line its shell reported and, where
@@ -125,6 +142,8 @@ impl CommandLineScanner {
 pub struct Running {
     pub command: Option<String>,
     pub program: Option<String>,
+    /// What resumes the agent that runs, when one recorded it.
+    pub resume: Option<Resume>,
 }
 
 /// The pseudo-terminal's foreground process group and the name of its leader.
@@ -315,6 +334,23 @@ pub fn catches_signal(_pid: u32, _signal: i32) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_shell_command_drops_the_resume_command_and_a_folder_report_does_not() {
+        let record = Record {
+            resume: Resume {
+                argv: vec!["omp".into()],
+                file: None,
+            },
+            pid: Some(4),
+        };
+        let mut scanner = CommandLineScanner::default();
+        scanner.set_resume(Some(record.clone()));
+        scanner.feed(b"\x1b]7;file:///tmp\x07");
+        assert_eq!(scanner.resume(), Some(&record), "agents report folders too");
+        scanner.feed(b"\x1b]1337;TiiliCmd=\x07");
+        assert_eq!(scanner.resume(), None, "the shell is back");
+    }
+
     #[test]
     fn command_line_follows_the_shells_reports() {
         const ESC: &str = "\x1b]";

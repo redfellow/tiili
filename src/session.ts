@@ -19,6 +19,14 @@ export interface SavedPane {
   command?: string;
   /** The name of the program that was running, for shells without the integration. */
   program?: string;
+  /** What resumes the agent that was running, as it recorded it with `tiili set-resume`. */
+  resume?: SavedResume;
+}
+
+/** A resume command: its words, and the session's transcript it needs. */
+export interface SavedResume {
+  argv: string[];
+  file?: string;
 }
 
 /** A pane minimized in its tab, with its grid index when it was minimized. */
@@ -67,7 +75,7 @@ export type PaneSnapshot = SavedPane;
 /**
  * The window's state to save: its panes in grid order, the layout, the focused pane and the `minimized` panes, in the
  * order they were minimized. `keepCommands` false (Restore scrollback and commands is off) leaves out the command
- * lines; the program names stay for the reminder. A window without panes gives no tab, so it does not reopen.
+ * lines and resume commands; the program names stay for the reminder. A window without panes gives no tab, so it does not reopen.
  */
 export function snapshotWindow(
   layout: LayoutState,
@@ -78,7 +86,10 @@ export function snapshotWindow(
 ): TabState {
   const keep = <T extends SavedPane>(pane: T): T => {
     const saved = { ...pane };
-    if (!keepCommands) delete saved.command;
+    if (!keepCommands) {
+      delete saved.command;
+      delete saved.resume;
+    }
     return saved;
   };
   const byId = new Map(panes.map((pane) => [pane.id, pane]));
@@ -178,20 +189,20 @@ export interface WindowPlans {
 /**
  * How `restored`'s active tab reopens, or `undefined` when it has no pane. See {@link tabPlan}.
  */
-export function restorePlan(restored: Restored, withScrollback: boolean): WindowRestore | undefined {
+export function restorePlan(restored: Restored, withScrollback: boolean, windows = false): WindowRestore | undefined {
   const tab = restored.window.tabs[restored.window.activeTab] ?? restored.window.tabs[0];
-  return tab ? tabPlan(tab, restored, withScrollback) : undefined;
+  return tab ? tabPlan(tab, restored, withScrollback, windows) : undefined;
 }
 
 /**
  * How each of `restored`'s tabs reopens, leaving out the tabs with no pane, and which of them is shown. Resolves to
  * `undefined` when no tab has a pane.
  */
-export function restorePlans(restored: Restored, withScrollback: boolean): WindowPlans | undefined {
+export function restorePlans(restored: Restored, withScrollback: boolean, windows = false): WindowPlans | undefined {
   const tabs: TabRestore[] = [];
   let active = 0;
   restored.window.tabs.forEach((tab, index) => {
-    const plan = tabPlan(tab, restored, withScrollback);
+    const plan = tabPlan(tab, restored, withScrollback, windows);
     if (!plan) return;
     if (index === restored.window.activeTab) active = tabs.length;
     tabs.push({ ...plan, name: tab.name });
@@ -205,10 +216,12 @@ export function restorePlans(restored: Restored, withScrollback: boolean): Windo
  * still match the grid. A terminal pane's preface holds, with
  * `withScrollback`, its saved scrollback and the dim divider; then a dim note when its folder no longer exists, and
  * a dim reminder of what ran: the connected host for a remote pane, else the command line or the program's name.
- * The command line, with `withScrollback`, also becomes the newest history entry. Nothing is ever re-run. Its
+ * The command line, with `withScrollback`, also becomes the newest history entry; when the agent that ran recorded a
+ * resume command, the reminder names it and it becomes that entry instead, quoted for PowerShell on `windows`, else
+ * for a POSIX shell. Nothing is ever re-run. Its
  * minimized panes reopen the same way, minimized, their grid index kept within the panes.
  */
-function tabPlan(tab: SavedTab, restored: Restored, withScrollback: boolean): WindowRestore | undefined {
+function tabPlan(tab: SavedTab, restored: Restored, withScrollback: boolean, windows: boolean): WindowRestore | undefined {
   if (tab.panes.length === 0) return undefined;
   const layout: Partial<LayoutState> = tab.layout && typeof tab.layout === "object" ? tab.layout : {};
   const ids = tab.panes.map((pane) => pane.id);
@@ -226,10 +239,10 @@ function tabPlan(tab: SavedTab, restored: Restored, withScrollback: boolean): Wi
   const minimized = (Array.isArray(tab.minimized) ? tab.minimized : []).map((pane): MinimizedRestore => {
     const at = Number.isInteger(pane.at) ? Math.min(Math.max(pane.at, 0), saved.length) : saved.length;
     const ran = pane.kind === "terminal" && !pane.host ? plain(pane.command ?? "") || plain(pane.program ?? "") : "";
-    return { ...paneRestore(restored, pane, withScrollback), at, command: ran || null };
+    return { ...paneRestore(restored, pane, withScrollback, windows), at, command: ran || null };
   });
   return {
-    panes: saved.map((pane) => paneRestore(restored, pane, withScrollback)),
+    panes: saved.map((pane) => paneRestore(restored, pane, withScrollback, windows)),
     minimized,
     mode,
     cols,
@@ -258,7 +271,21 @@ function tildify(path: string | null, home: string | null | undefined): string {
   return rest !== undefined && (rest === "" || rest.startsWith("/") || rest.startsWith("\\")) ? `~${rest}` : path;
 }
 
-function paneRestore(restored: Restored, pane: SavedPane, withScrollback: boolean): PaneRestore {
+/** One word as a shell reads it back: as it is when plain, else single-quoted. */
+function shellWord(word: string, windows: boolean): string {
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word;
+  return windows ? `'${word.replace(/'/g, "''")}'` : `'${word.replace(/'/g, "'\\''")}'`;
+}
+
+/** The resume command `resume` as one line to type, or "" when it has no words or any holds a control character. */
+export function resumeLine(resume: SavedResume | undefined, windows: boolean): string {
+  const argv = Array.isArray(resume?.argv) ? resume.argv : [];
+  // eslint-disable-next-line no-control-regex
+  if (argv.length === 0 || argv.some((word) => typeof word !== "string" || /[\x00-\x1f\x7f-\x9f]/.test(word))) return "";
+  return argv.map((word) => shellWord(word, windows)).join(" ");
+}
+
+function paneRestore(restored: Restored, pane: SavedPane, withScrollback: boolean, windows: boolean): PaneRestore {
   const base = { kind: pane.kind, zoom: Number.isFinite(pane.zoom) ? pane.zoom : 0, title: pane.title };
   if (pane.kind === "heynote") return { ...base, preface: "" };
   let preface = "";
@@ -276,9 +303,11 @@ function paneRestore(restored: Restored, pane: SavedPane, withScrollback: boolea
   }
   const command = pane.command ? plain(pane.command) : "";
   const program = pane.program ? plain(pane.program) : "";
+  const resume = pane.host ? "" : resumeLine(pane.resume, windows);
   if (pane.host) preface += dimLine(`— was connected to ${plain(pane.host)} —`);
+  else if (resume) preface += dimLine(`— was running: ${command || program || plain(pane.resume?.argv[0] ?? "")} · resume: ${resume} —`);
   else if (command || program) preface += dimLine(`— was running: ${command || program} —`);
   // A remote pane's command is whatever the remote side printed, so it never seeds the local history.
-  const history = withScrollback && command && !pane.host ? pane.command?.trim() : undefined;
+  const history = !withScrollback || pane.host ? undefined : resume || (command ? pane.command?.trim() : undefined);
   return { ...base, cwd, preface, history };
 }

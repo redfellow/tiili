@@ -13,6 +13,7 @@ use crate::control::{
     text_reply, CliError, Op, PaneInfo, Request,
 };
 use crate::pty::SessionId;
+use crate::resume::{Record, Resume};
 
 /// The longest request line read; a `PATH` and a command line fit many times over.
 const MAX_REQUEST: u64 = 1 << 20;
@@ -53,6 +54,10 @@ pub trait Handler: Send + Sync + 'static {
         message: Option<String>,
         clear: bool,
     ) -> Result<(), String>;
+
+    /// Records the resume command of `caller`'s own pane; a report the pane ignores (see [`crate::resume`]) succeeds
+    /// too. The error is the reply's (`no_such_pane`).
+    fn set_resume(&self, caller: SessionId, record: Record) -> Result<(), CliError>;
 
     /// Closes pane `target` when `caller` opened it; the error is the reply's (`not_opened_by_you`,
     /// `no_such_pane` or `close_failed`).
@@ -142,6 +147,19 @@ pub fn respond_with(line: &str, token: &str, agent: &str, handler: &dyn Handler)
             Ok(()) => done_reply(),
             Err(error) => error_reply(&CliError::AttentionFailed(error)),
         },
+        Ok(Request {
+            pane,
+            op: Op::SetResume { command, file, pid },
+        }) => done_or_error(handler.set_resume(
+            pane,
+            Record {
+                resume: Resume {
+                    argv: command,
+                    file,
+                },
+                pid,
+            },
+        )),
         Ok(Request {
             pane,
             op: Op::Close { target },

@@ -179,6 +179,7 @@ mod tests {
         let running = |command: Option<&str>, program: Option<&str>| Running {
             command: command.map(str::to_string),
             program: program.map(str::to_string),
+            resume: None,
         };
         let cases: [(&str, Vec<Step>, f32, bool); 11] = [
             (
@@ -279,6 +280,7 @@ mod tests {
         let running = |command: Option<&str>, program: Option<&str>| Running {
             command: command.map(str::to_string),
             program: program.map(str::to_string),
+            resume: None,
         };
         // (case, launched program, what runs, reads the foreground, busy as)
         let cases = [

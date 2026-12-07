@@ -6,6 +6,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use tiili_lib::pty::{pane_command, ControlEnv, PaneCommand, SessionId, SessionRegistry};
+use tiili_lib::resume::{Record, Resume};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -509,5 +510,45 @@ fn busy_follows_the_program_in_front() {
         None,
         "a closed session is not busy"
     );
+    registry.close(id).expect("close");
+}
+
+/// Resume command: an agent in front records it, a process that is not in front does not, and it is gone once the
+/// pane is back at its shell.
+#[cfg(unix)]
+#[test]
+#[ignore = "host: needs a pseudo-terminal, which the sandbox refuses; the cargo-test-host release check runs it"]
+fn resume_command_lasts_while_the_agent_is_in_front() {
+    let registry = SessionRegistry::new();
+    let (tx, rx) = mpsc::channel();
+    let mut out = Outputs {
+        rx,
+        seen: HashMap::new(),
+    };
+    let id = spawn(&registry, &tx, None);
+    registry.write(id, b"echo tiili-ready\r").expect("write");
+    assert!(out.wait_for(id, "\ntiili-ready"), "shell never answered");
+    let record = |pid| Record {
+        resume: Resume {
+            argv: vec!["omp".into(), "--restore".into(), "/x.jsonl".into()],
+            file: None,
+        },
+        pid,
+    };
+    let resume = || registry.running(id).expect("running").resume;
+
+    registry.write(id, b"sleep 30\r").expect("write");
+    assert!(eventually(|| registry.busy(id).is_some()), "sleep runs");
+    assert!(
+        !registry
+            .set_resume(id, record(Some(std::process::id())))
+            .expect("set"),
+        "a process that is not in front is ignored"
+    );
+    assert!(registry.set_resume(id, record(None)).expect("set"));
+    assert_eq!(resume(), Some(record(None).resume));
+
+    registry.write(id, b"\x03").expect("interrupt");
+    assert!(eventually(|| resume().is_none()), "back at the shell");
     registry.close(id).expect("close");
 }

@@ -1,7 +1,7 @@
 // @harvaaja-test-tier: fast
 import { describe, expect, it } from "vitest";
 import type { LayoutState } from "./layout/model";
-import { DIVIDER, restorePlan, restorePlans, snapshotWindow, type Restored, type SavedPane } from "./session";
+import { DIVIDER, restorePlan, restorePlans, snapshotWindow, type Restored, type SavedPane, type SavedWindow } from "./session";
 
 const terminal = (id: number, patch: Partial<SavedPane> = {}): SavedPane => ({
   id, kind: "terminal", cwd: `/work/p${id}`, zoom: 0, ...patch,
@@ -51,6 +51,9 @@ describe("minimized panes", () => {
     expect(tab.layout.order).toEqual([1, 2]);
     expect(tab.minimized).toEqual([dev]);
     expect(snapshotWindow(grid([1]), [terminal(1)], 1, false, [dev]).tabs[0].minimized?.[0].command).toBeUndefined();
+    const agent = terminal(3, { resume: { argv: ["claude", "--resume", "x"] } });
+    expect(snapshotWindow(grid([3]), [agent], 3, false).tabs[0].panes[0].resume).toBeUndefined();
+    expect(snapshotWindow(grid([3]), [agent], 3, true).tabs[0].panes[0].resume).toEqual(agent.resume);
 
     const saved = restored([terminal(1), terminal(2)], { scrollback: { 3: "ready on :5173" } });
     saved.window.tabs[0].minimized = [dev, { ...terminal(4), at: 9 }];
@@ -177,6 +180,42 @@ describe("restorePlan", () => {
 
   it("a pane in its own folder with nothing running reopens with an empty preface", () => {
     expect(restorePlan(restored([terminal(1)]), true)?.panes[0].preface).toBe("");
+  });
+
+  it("Resume an omp session: the reminder names the resume command and Up gives it, quoted", () => {
+    const resume = { argv: ["omp", "--restore", "/Users/me/s p/it's.jsonl"], file: "/Users/me/s p/it's.jsonl" };
+    const plan = restorePlan(restored([terminal(1, { command: "omp", program: "omp", resume })]), true);
+    const posix = "omp --restore '/Users/me/s p/it'\\''s.jsonl'";
+    expect(plan?.panes[0].history).toBe(posix);
+    expect(plan?.panes[0].preface).toContain(`— was running: omp · resume: ${posix} —`);
+    const windows = restorePlan(restored([terminal(1, { command: "omp", resume })]), true, true);
+    expect(windows?.panes[0].history).toBe("omp --restore '/Users/me/s p/it''s.jsonl'");
+  });
+
+  it("Claude Code: a plain resume command is offered as it is, also with no command line", () => {
+    const plan = restorePlan(restored([terminal(1, { program: "claude", resume: { argv: ["claude", "--resume", "ab-12"] } })]), true);
+    expect(plan?.panes[0].history).toBe("claude --resume ab-12");
+    expect(plan?.panes[0].preface).toContain("— was running: claude · resume: claude --resume ab-12 —");
+  });
+
+  it("Remote pane: a recorded resume command is neither shown nor seeded", () => {
+    const plan = restorePlan(restored([terminal(1, { host: "box", resume: { argv: ["claude", "--resume", "x"] } })]), true);
+    expect(plan?.panes[0].history).toBeUndefined();
+    expect(plan?.panes[0].preface).not.toContain("resume");
+  });
+
+  it("a resume command with a control character is ignored, and the command line is offered", () => {
+    const plan = restorePlan(restored([terminal(1, { command: "omp", resume: { argv: ["omp", "a\x1b]0;x\x07"] } })]), true);
+    expect(plan?.panes[0].history).toBe("omp");
+    expect(plan?.panes[0].preface).not.toContain("\x1b]");
+  });
+
+  it("Minimized pane: restored from its badge it shows the resume line, the badge keeps the command", () => {
+    const dev = { ...terminal(2, { command: "omp", resume: { argv: ["omp", "--restore", "/s.jsonl"] } }), at: 0 };
+    const window: SavedWindow = { label: "main", activeTab: 0, tabs: [{ layout: grid([1]), panes: [terminal(1)], minimized: [dev] }] };
+    const plan = restorePlan({ window, scrollback: {}, folders: {} }, true);
+    expect(plan?.minimized[0].command).toBe("omp");
+    expect(plan?.minimized[0].history).toBe("omp --restore /s.jsonl");
   });
 
   it("control characters in a saved command never reach the terminal", () => {

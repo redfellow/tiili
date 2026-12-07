@@ -153,6 +153,7 @@ mod listener {
     use tiili_lib::control::{CliError, Op, PaneInfo, RunningRecord};
     use tiili_lib::control_server::{bind, Handler, OpenRequest, PaneInventory};
     use tiili_lib::pty::SessionId;
+    use tiili_lib::resume::Record;
 
     use super::*;
 
@@ -213,6 +214,19 @@ mod listener {
                 .lock()
                 .unwrap()
                 .push((caller, Op::Attention { message, clear }));
+            Ok(())
+        }
+
+        fn set_resume(&self, caller: SessionId, record: Record) -> Result<(), CliError> {
+            let Record { resume, pid } = record;
+            self.0.lock().unwrap().push((
+                caller,
+                Op::SetResume {
+                    command: resume.argv,
+                    file: resume.file,
+                    pid,
+                },
+            ));
             Ok(())
         }
 

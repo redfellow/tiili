@@ -2,8 +2,9 @@
 //! files are embedded in the binary, so an install needs nothing but tiili and the agent:
 //!
 //! - `omp-subagent-panes`: the Oh My Pi extension in `integrations/subagent-panes/omp/`, written to
-//!   `<app data>/integrations/omp-subagent-panes` and linked with `omp plugin link`; turned off with
-//!   `omp plugin uninstall tiili-subagent-panes`, then the folder is removed.
+//!   `<app data>/integrations/omp-subagent-panes` and linked with `omp plugin link` into the default profile and
+//!   every named one (`~/.omp/profiles/<name>`), and at startup into profiles made since; turned off with
+//!   `omp plugin uninstall tiili-subagent-panes` in each, then the folder is removed.
 //! - `claude-skill`: the tiili-tiles Claude Code skill in `~/.claude/skills/tiili-tiles` (src/claude_skill.rs).
 //! - `claude-subagent-panes`: Claude Code `SubagentStart` and `SubagentStop` hooks running `tiili claude-hook`, added
 //!   to and removed from `~/.claude/settings.json` without touching the user's other settings (src/claude_hook.rs).
@@ -70,7 +71,8 @@ pub const INTEGRATIONS: &[Integration] = &[
         id: OMP_SUBAGENT_PANES,
         name: "Oh My Pi subagent panes",
         description: "When omp runs in a tiili pane, each subagent it starts gets a pane of its own beside it that \
-                      shows the subagent's work as it happens.",
+                      shows the subagent's work as it happens, and the pane offers to resume omp's session when tiili \
+                      reopens. Linked into every omp profile.",
         tool: "omp",
         agent: "Oh My Pi",
     },
@@ -85,7 +87,8 @@ pub const INTEGRATIONS: &[Integration] = &[
         id: CLAUDE_SUBAGENT_PANES,
         name: "Claude Code subagent panes",
         description: "When Claude Code runs in a tiili pane, each subagent it starts gets a pane of its own beside it \
-                      that shows the subagent's work as it happens. Adds two hooks to ~/.claude/settings.json.",
+                      that shows the subagent's work as it happens, and the pane offers to resume Claude Code's \
+                      session when tiili reopens. Adds three hooks to ~/.claude/settings.json.",
         tool: "claude",
         agent: "Claude Code",
     },
@@ -452,6 +455,83 @@ fn run_omp(env: &Env, omp: &Path, args: &[&str]) -> Result<(), Failure> {
     })
 }
 
+/// omp's own folder under `home`: `~/.omp`, or the folder `PI_CONFIG_DIR` names under home.
+pub fn omp_root(home: &Path) -> PathBuf {
+    let name = std::env::var_os("PI_CONFIG_DIR")
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| OsString::from(".omp"));
+    home.join(name)
+}
+
+/// Whether `name` is a profile name omp takes: a lowercase letter or digit, then up to 63 of those, `.`, `_`, `-`.
+fn profile_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name.len() <= 64
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-_".contains(c))
+}
+
+/// omp's named profiles under `home`, sorted: the folders of `<omp root>/profiles`.
+pub fn omp_profiles(home: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(omp_root(home).join("profiles"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| profile_name(name))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Whether omp `profile` (the default one when `None`) has the extension linked, as omp keeps its plugins on disk.
+pub fn omp_linked(home: &Path, profile: Option<&str>) -> bool {
+    let root = omp_root(home);
+    let root = match profile {
+        Some(name) => root.join("profiles").join(name),
+        None => root,
+    };
+    fs::symlink_metadata(root.join("plugins").join("node_modules").join(OMP_PLUGIN)).is_ok()
+}
+
+/// `args` for omp `profile`, the default one when `None`.
+fn in_profile<'a>(profile: Option<&'a str>, args: &[&'a str]) -> Vec<&'a str> {
+    let mut all = match profile {
+        Some(name) => vec!["--profile", name],
+        None => Vec::new(),
+    };
+    all.extend_from_slice(args);
+    all
+}
+
+/// Runs `args` in the default profile and in each of `profiles`, each on its own; the first failure, naming its
+/// profile, once all have run.
+fn run_in_profiles(
+    env: &Env,
+    omp: &Path,
+    profiles: &[String],
+    args: &[&str],
+) -> Result<(), Failure> {
+    let mut first = None;
+    let every = std::iter::once(None).chain(profiles.iter().map(|name| Some(name.as_str())));
+    for profile in every {
+        let ran = run_omp(env, omp, &in_profile(profile, args)).map_err(|failure| match profile {
+            Some(name) => Failure {
+                error: format!("In the omp profile {name}: {}", failure.error),
+                fix: failure.fix,
+            },
+            None => failure,
+        });
+        if let Err(failure) = ran {
+            first.get_or_insert(failure);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
 fn install_omp(env: &Env) -> Result<(), Failure> {
     let omp = find_omp(env)?;
     let dir = env.omp_dir();
@@ -461,7 +541,46 @@ fn install_omp(env: &Env) -> Result<(), Failure> {
     })?;
     // The folder stays when linking fails, so the command in the fix works as it stands.
     let dir_arg = dir.to_string_lossy();
-    run_omp(env, &omp, &["plugin", "link", &dir_arg])
+    let profiles = env.home.as_deref().map(omp_profiles).unwrap_or_default();
+    run_in_profiles(env, &omp, &profiles, &["plugin", "link", &dir_arg])
+}
+
+/// Links the installed extension into each omp profile that lacks it, such as one made since it was turned on. Does
+/// nothing when it is not installed or there is no such profile; returns the profiles linked.
+pub fn link_new_profiles(env: &Env) -> Result<Vec<String>, String> {
+    let dir = env.omp_dir();
+    let Some(home) = env.home.as_deref() else {
+        return Ok(Vec::new());
+    };
+    if !dir.join("package.json").is_file() {
+        return Ok(Vec::new());
+    }
+    let missing: Vec<String> = omp_profiles(home)
+        .into_iter()
+        .filter(|name| !omp_linked(home, Some(name)))
+        .collect();
+    if missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    let omp = find_omp(env).map_err(|failure| failure.error)?;
+    let dir_arg = dir.to_string_lossy();
+    let mut linked = Vec::new();
+    let mut errors = Vec::new();
+    for name in missing {
+        match run_omp(
+            env,
+            &omp,
+            &in_profile(Some(&name), &["plugin", "link", &dir_arg]),
+        ) {
+            Ok(()) => linked.push(name),
+            Err(failure) => errors.push(format!("{name}: {}", failure.error)),
+        }
+    }
+    if errors.is_empty() {
+        Ok(linked)
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 /// Unlinks the extension from omp, then removes its folder. Without omp on the search path nothing is removed, so
@@ -475,7 +594,18 @@ fn uninstall_omp(env: &Env) -> Result<(), Failure> {
             dir.display()
         ),
     })?;
-    run_omp(env, &omp, &["plugin", "uninstall", OMP_PLUGIN])?;
+    // Profiles that never had it are left alone: omp fails to uninstall a plugin it does not have.
+    let profiles: Vec<String> = env
+        .home
+        .as_deref()
+        .map(|home| {
+            omp_profiles(home)
+                .into_iter()
+                .filter(|name| omp_linked(home, Some(name)))
+                .collect()
+        })
+        .unwrap_or_default();
+    run_in_profiles(env, &omp, &profiles, &["plugin", "uninstall", OMP_PLUGIN])?;
     match fs::remove_dir_all(&dir) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => Err(Failure {
             error: format!(
@@ -617,4 +747,27 @@ pub fn refresh_at_startup(app: &AppHandle) {
     if let Err(e) = result {
         eprintln!("tiili: could not refresh the installed integrations: {e}");
     }
+    let Ok((app_data, home)) = app_folders(app) else {
+        return;
+    };
+    // Off the main thread: finding omp asks the login shell, and linking runs omp.
+    std::thread::spawn(move || {
+        let env = Env {
+            app_data,
+            home,
+            path: Vec::new(),
+            runner: &SystemRunner,
+        };
+        if link_new_profiles(&env).is_ok() {
+            return;
+        }
+        // Only when a profile lacks the extension is the login shell asked where omp is.
+        let env = Env {
+            path: system_path(),
+            ..env
+        };
+        if let Err(e) = link_new_profiles(&env) {
+            eprintln!("tiili: could not link the omp extension into a profile: {e}");
+        }
+    });
 }

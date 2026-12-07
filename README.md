@@ -245,7 +245,9 @@ types into it, from your own panes, panes you opened and shared ones. For an age
 the desktop app, `tiili mcp` serves the shared panes over MCP.
 
 Settings → Integrations can also give each subagent a pane of its own beside the agent that started it, showing its
-work as it happens and closing when it is done: **Claude Code subagent panes** and **Oh My Pi subagent panes**. See
+work as it happens and closing when it is done: **Claude Code subagent panes** and **Oh My Pi subagent panes**. With
+them on, a pane that ran the agent when tiili quit or crashed offers that agent's own session when tiili reopens: Up
+then Enter runs `claude --resume <id>` or `omp --restore <session>`, each pane its own. See
 [Subagent panes](integrations/subagent-panes/README.md).
 
 ## How it's made

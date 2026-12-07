@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 
 use tiili_lib::claude_skill;
 use tiili_lib::integrations::{
-    apply, omp_dir, refresh_installed, search_path, status, version_stamp, Change, Env, Outcome,
-    Ran, Runner, CLAUDE_SKILL, OMP_FILES, OMP_PLUGIN, OMP_SUBAGENT_PANES,
+    apply, link_new_profiles, omp_dir, omp_linked, omp_profiles, refresh_installed, search_path,
+    status, version_stamp, Change, Env, Outcome, Ran, Runner, CLAUDE_SKILL, OMP_FILES, OMP_PLUGIN,
+    OMP_SUBAGENT_PANES,
 };
 
 /// A scratch folder, removed afterwards, holding the app data folder, a home folder and `PATH` folders.
@@ -288,6 +289,114 @@ fn turn_on_links_the_extension_and_turn_off_uninstalls_it() {
         &["plugin", "uninstall", OMP_PLUGIN]
     );
     assert!(!dir.exists());
+}
+
+/// A fake `omp` that also does on disk what linking and uninstalling do, per profile, under `HOME`-like `home`.
+fn profile_dir(home: &Path, profile: Option<&str>) -> PathBuf {
+    let root = home.join(".omp");
+    match profile {
+        Some(name) => root.join("profiles").join(name),
+        None => root,
+    }
+}
+
+fn mark_linked(home: &Path, profile: Option<&str>) {
+    fs::create_dir_all(
+        profile_dir(home, profile)
+            .join("plugins/node_modules")
+            .join(OMP_PLUGIN),
+    )
+    .unwrap();
+}
+
+/// Turn on, Turn off: with named profiles the extension is linked into the default profile and each named one, and
+/// turning it off uninstalls it from every profile that has it; a profile made later is linked at the next start.
+#[test]
+fn every_omp_profile_gets_the_extension() {
+    let scratch = Scratch::new("omp-profiles");
+    let home = scratch.home();
+    for name in ["work", "z-old", "Not_A_Profile"] {
+        fs::create_dir_all(profile_dir(&home, Some(name))).unwrap();
+    }
+    assert_eq!(omp_profiles(&home), ["work", "z-old"]);
+    let bin = scratch.bin("bin", &["omp"]);
+    let runner = FakeOmp::new(omp_ok);
+    let env = scratch.env(vec![bin.clone()], &runner);
+    let dir = omp_dir(&scratch.app_data()).to_string_lossy().into_owned();
+
+    let outcomes = apply(&env, &[on(OMP_SUBAGENT_PANES, true)]);
+    assert!(outcomes[0].ok, "{outcomes:?}");
+    assert_eq!(
+        runner.args(),
+        [
+            vec!["plugin", "link", &dir],
+            vec!["--profile", "work", "plugin", "link", &dir],
+            vec!["--profile", "z-old", "plugin", "link", &dir],
+        ]
+    );
+
+    // As omp would have it: linked in the default profile and work, z-old removed by hand, and a new one.
+    mark_linked(&home, None);
+    mark_linked(&home, Some("work"));
+    fs::create_dir_all(profile_dir(&home, Some("new"))).unwrap();
+    assert!(omp_linked(&home, Some("work")) && !omp_linked(&home, Some("new")));
+    runner.runs.borrow_mut().clear();
+    assert_eq!(
+        link_new_profiles(&env),
+        Ok(vec!["new".to_string(), "z-old".to_string()])
+    );
+    assert_eq!(
+        runner.args(),
+        [
+            vec!["--profile", "new", "plugin", "link", &dir],
+            vec!["--profile", "z-old", "plugin", "link", &dir],
+        ]
+    );
+
+    mark_linked(&home, Some("new"));
+    runner.runs.borrow_mut().clear();
+    let outcomes = apply(&env, &[on(OMP_SUBAGENT_PANES, false)]);
+    assert!(outcomes[0].ok, "{outcomes:?}");
+    assert_eq!(
+        runner.args(),
+        [
+            vec!["plugin", "uninstall", OMP_PLUGIN],
+            vec!["--profile", "new", "plugin", "uninstall", OMP_PLUGIN],
+            vec!["--profile", "work", "plugin", "uninstall", OMP_PLUGIN],
+        ],
+        "z-old never got it back, so it is left alone"
+    );
+    runner.runs.borrow_mut().clear();
+    assert_eq!(
+        link_new_profiles(&env),
+        Ok(vec![]),
+        "nothing to link once it is off"
+    );
+    assert!(runner.args().is_empty());
+}
+
+/// Linking fails in one profile: the others are still linked, and the error names the profile.
+#[test]
+fn a_profile_that_fails_to_link_is_named() {
+    let scratch = Scratch::new("omp-profile-fails");
+    fs::create_dir_all(profile_dir(&scratch.home(), Some("work"))).unwrap();
+    let bin = scratch.bin("bin", &["omp"]);
+    let runner = FakeOmp::new(|args| {
+        if args.first() == Some(&"--profile") {
+            ran(false, "", "error: profile is locked\n")
+        } else {
+            omp_ok(args)
+        }
+    });
+    let env = scratch.env(vec![bin], &runner);
+    let outcomes = apply(&env, &[on(OMP_SUBAGENT_PANES, true)]);
+    assert!(!outcomes[0].ok);
+    let error = outcomes[0].error.as_deref().unwrap();
+    assert!(
+        error.contains("work") && error.contains("profile is locked"),
+        "{error}"
+    );
+    assert_eq!(runner.args().len(), 2, "the default profile was linked too");
 }
 
 /// One fails: with both ticked and linking into omp failing, the skill is installed and the Oh My Pi row has the

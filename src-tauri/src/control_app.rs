@@ -27,6 +27,7 @@ use crate::control::{
 };
 use crate::control_server::{ControlServer, Handler, OpenRequest, PaneInventory};
 use crate::pty::{ControlEnv, SessionId, SessionRegistry};
+use crate::resume::Record;
 use crate::windows::{LastFocused, WindowSessions};
 use crate::{PaneCwdEvent, SessionReports};
 
@@ -564,6 +565,9 @@ fn minimize_error(id: SessionId, error: String) -> CliError {
 
 struct AppHandler(AppHandle);
 
+/// Tells a window the pane running that session recorded a resume command, so it saves the session.
+const PANE_RESUME_EVENT: &str = "pane-resume";
+
 impl AppHandler {
     fn window_of(&self, caller: SessionId) -> Result<String, String> {
         self.0
@@ -678,6 +682,20 @@ impl Handler for AppHandler {
                 },
             )
             .map_err(|e| format!("could not reach the window: {e}"))
+    }
+
+    fn set_resume(&self, caller: SessionId, record: Record) -> Result<(), CliError> {
+        let label = self.window_of(caller).map_err(CliError::NoSuchPane)?;
+        let taken = self
+            .0
+            .state::<SessionRegistry>()
+            .set_resume(caller, record)
+            .map_err(|e| CliError::NoSuchPane(e.to_string()))?;
+        if taken {
+            // The window saves it with the pane; a window that is gone has no pane to save.
+            let _ = self.0.emit_to(label.as_str(), PANE_RESUME_EVENT, caller);
+        }
+        Ok(())
     }
 
     fn close(&self, caller: SessionId, target: SessionId) -> Result<(), CliError> {
@@ -1427,6 +1445,7 @@ mod tests {
         Running {
             command: command.map(Into::into),
             program: program.map(Into::into),
+            resume: None,
         }
     }
 

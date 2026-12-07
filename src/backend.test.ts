@@ -240,6 +240,17 @@ describe("Tauri backend session: each call reaches its core command", () => {
   });
 });
 
+describe("Tauri backend session: what runs", () => {
+  it("Resume an omp session: the recorded resume command comes with the command line", async () => {
+    invoke.mockClear();
+    const resume = { argv: ["omp", "--restore", "/s.jsonl"], file: "/s.jsonl" };
+    invoke.mockResolvedValueOnce({ command: "omp", program: "omp", resume });
+    await expect(tauriBackend().session!.running(3)).resolves.toEqual({ command: "omp", program: "omp", resume });
+    invoke.mockResolvedValueOnce({ command: null, program: null, resume: null });
+    await expect(tauriBackend().session!.running(3)).resolves.toEqual({});
+  });
+});
+
 describe("Tauri backend closing: each call reaches its core command", () => {
   const cases: [string, (backend: Backend) => Promise<unknown>, string, Record<string, unknown> | undefined][] = [
     ["what keeps panes busy is asked", (b) => b.closing!.busy([2, 5]), "pty_busy", { ids: [2, 5] }],

@@ -131,8 +131,13 @@ fn execute(
             crate::follow::run(&options, out);
             return Ok(());
         }
-        CliCommand::ClaudeHook { pid } => return claude_hook(pid, env, cwd),
+        CliCommand::ClaudeHook { pid } => {
+            return claude_hook(pid, env, cwd, &mut io::stdin().lock())
+        }
         CliCommand::List { json } => (Op::List, json),
+        CliCommand::SetResume { command, file, pid } => {
+            (Op::SetResume { command, file, pid }, false)
+        }
         CliCommand::Attention { message, clear } => (Op::Attention { message, clear }, false),
         CliCommand::Close(target) => (Op::Close { target }, false),
         CliCommand::Minimize(target) => (Op::Minimize { target }, false),
@@ -222,18 +227,29 @@ fn claude_hook(
     pid: Option<u32>,
     env: &dyn Fn(&str) -> Option<OsString>,
     cwd: Option<&Path>,
+    stdin: &mut dyn io::Read,
 ) -> Result<(), CliError> {
     use crate::claude_hook::{
-        mark_started, mark_stopped, marker_dir, open_args, parse, watchable_pid, Hook, PANES_VAR,
+        mark_started, mark_stopped, marker_dir, open_args, parse, resume_args, watchable_pid, Hook,
+        PANES_VAR,
     };
     let in_pane = env(SOCKET_VAR).is_some_and(|socket| !socket.is_empty());
-    if !in_pane || env(PANES_VAR).is_some_and(|value| value == "0") {
+    if !in_pane {
         return Ok(());
     }
+    let panes_off = env(PANES_VAR).is_some_and(|value| value == "0");
     let mut input = String::new();
-    let _ = io::Read::read_to_string(&mut io::stdin(), &mut input);
+    let _ = stdin.read_to_string(&mut input);
     let hook = parse(&input, &marker_dir());
     match &hook {
+        Hook::Session { .. } => {
+            let args =
+                resume_args(&hook, watchable_pid(pid)).expect("a session records its resume");
+            // A session that cannot be recorded is no reason to show Claude Code a hook error.
+            let _ = execute(&args, env, cwd, &mut io::sink());
+            Ok(())
+        }
+        _ if panes_off => Ok(()),
         Hook::Start { markers, .. } => {
             // Without its marker the pane still opens; it then ends only when Claude Code is gone.
             let _ = mark_started(markers);
@@ -349,28 +365,34 @@ mod tests {
         }
     }
 
-    /// Claude Code runs its subagent hooks in every session: outside a tiili pane, or with subagent panes turned
-    /// off, `tiili claude-hook` does nothing, prints nothing and succeeds.
+    /// Claude Code runs its hooks in every session: outside a tiili pane `tiili claude-hook` does nothing, prints
+    /// nothing and succeeds; with subagent panes turned off a subagent's start opens nothing, and a session's start
+    /// is still recorded (here it cannot reach the app, which the hook keeps quiet about).
     #[test]
     fn claude_hook_outside_a_pane_or_turned_off_does_nothing() {
-        let nothing = |_: &str| None;
         let off = |name: &str| match name {
             SOCKET_VAR => Some(OsString::from("/nowhere")),
             crate::claude_hook::PANES_VAR => Some(OsString::from("0")),
             _ => None,
         };
-        type Env = fn(&str) -> Option<OsString>;
-        for (name, env) in [("outside", nothing as Env), ("turned off", off as Env)] {
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = run(
-                &args(&["claude-hook", "--pid", "1"]),
-                &env,
-                None,
-                &mut out,
-                &mut err,
+        let subagent = br#"{"hook_event_name":"SubagentStart","agent_id":"a1","agent_type":"Explore","transcript_path":"/p/s.jsonl"}"#;
+        let session = br#"{"hook_event_name":"SessionStart","session_id":"s1"}"#;
+        for (name, input) in [("subagent", &subagent[..]), ("session", &session[..])] {
+            assert_eq!(
+                claude_hook(Some(1), &off, None, &mut &input[..]).map_err(|e| e.code()),
+                Ok(()),
+                "{name}"
             );
-            assert_eq!((code, out.len(), err.len()), (0, 0, 0), "{name}");
         }
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = run(
+            &args(&["claude-hook", "--pid", "1"]),
+            &|_: &str| None,
+            None,
+            &mut out,
+            &mut err,
+        );
+        assert_eq!((code, out.len(), err.len()), (0, 0, 0), "outside");
     }
 
     /// Outside a pane with a hint, Unknown command, Missing command: none reaches the app, each prints its
