@@ -20,6 +20,7 @@ While running, tiili SHALL listen on a per-user local endpoint: a Unix domain so
 #### Scenario: Panes are listed without the token
 - **WHEN** a request `{"protocol":1,"op":"panes"}` arrives, with or without a token
 - **THEN** tiili answers with every pane of every window as `tiili list` reports them (id, window, cwd, host, repo, title, label, running, attention, tab), with `self` and `opened_by_you` false and no `key`, and changes nothing
+- **AND** the successful response has a top-level `focusedPane` with the selected terminal pane's numeric ID in the most recently focused tiili window, or `null` when that window has no selected terminal pane or no such window remains. Switching to another app does not clear the selection. Older versions of tiili omit the field.
 
 #### Scenario: Malformed request
 - **WHEN** a request is not a valid control message

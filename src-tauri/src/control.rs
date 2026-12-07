@@ -561,6 +561,9 @@ struct Success<'a> {
     reused: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     panes: Option<&'a [PaneInfo]>,
+    /// Only present on a `panes` reply, including when there is no selected terminal.
+    #[serde(rename = "focusedPane", skip_serializing_if = "Option::is_none")]
+    focused_pane: Option<Option<SessionId>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -603,10 +606,20 @@ pub fn text_reply(text: &str) -> String {
 
 /// The reply to a list.
 pub fn listed_reply(panes: &[PaneInfo]) -> String {
+    pane_list_reply(panes, None)
+}
+
+/// The reply to the token-free pane inventory request.
+pub fn panes_reply(panes: &[PaneInfo], focused_pane: Option<SessionId>) -> String {
+    pane_list_reply(panes, Some(focused_pane))
+}
+
+fn pane_list_reply(panes: &[PaneInfo], focused_pane: Option<Option<SessionId>>) -> String {
     serde_json::to_string(&Success {
         ok: true,
         protocol: PROTOCOL,
         panes: Some(panes),
+        focused_pane,
         ..Success::default()
     })
     .unwrap_or_default()

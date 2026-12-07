@@ -25,9 +25,9 @@ use crate::command::Running;
 use crate::control::{
     grid_order, place_name, AttentionRecord, CliError, PaneInfo, RepoRecord, RunningRecord, OUTSIDE,
 };
-use crate::control_server::{ControlServer, Handler, OpenRequest};
+use crate::control_server::{ControlServer, Handler, OpenRequest, PaneInventory};
 use crate::pty::{ControlEnv, SessionId, SessionRegistry};
-use crate::windows::WindowSessions;
+use crate::windows::{LastFocused, WindowSessions};
 use crate::{PaneCwdEvent, SessionReports};
 
 /// Event sent to the caller's window to open a pane for `tiili open`; its payload is a [`PaneOpenRequest`], and the
@@ -427,6 +427,8 @@ struct PaneOrder {
     tabs: Vec<Vec<SessionId>>,
     /// The window's minimized panes.
     minimized: Vec<SessionId>,
+    /// The selected terminal session of the shown tab, if any.
+    focused_pane: Option<SessionId>,
 }
 
 /// Each window's [`PaneOrder`], by window label.
@@ -440,6 +442,16 @@ impl PaneOrders {
             .ok()
             .and_then(|map| map.get(label).cloned())
             .unwrap_or_default()
+    }
+
+    /// Resolves focus only in the last focused window, and only to a visible pane in this inventory.
+    fn focused_pane(&self, last: &LastFocused, panes: &[PaneInfo]) -> Option<SessionId> {
+        let label = last.get()?;
+        let id = self.0.lock().ok()?.get(&label)?.focused_pane?;
+        panes
+            .iter()
+            .any(|pane| pane.id == id && pane.window == label && !pane.minimized)
+            .then_some(id)
     }
 
     pub fn forget(&self, label: &str) {
@@ -461,14 +473,14 @@ fn tab_of(tabs: &[Vec<SessionId>], id: SessionId) -> Option<u32> {
         .and_then(|i| u32::try_from(i + 1).ok())
 }
 
-/// The window reports its panes' sessions, tab by tab in grid order with each tab's minimized panes last, and which
-/// are minimized, whenever its grid, its minimized panes or a pane's session changes.
+/// The window reports its panes' order, which ones are minimized, and the selected terminal of its shown tab.
 #[tauri::command]
 pub fn pane_order_set(
     window: WebviewWindow,
     orders: State<'_, PaneOrders>,
     tabs: Vec<Vec<SessionId>>,
     minimized: Option<Vec<SessionId>>,
+    focused_pane: Option<SessionId>,
 ) {
     if let Ok(mut map) = orders.0.lock() {
         map.insert(
@@ -476,6 +488,7 @@ pub fn pane_order_set(
             PaneOrder {
                 tabs,
                 minimized: minimized.unwrap_or_default(),
+                focused_pane,
             },
         );
     }
@@ -630,12 +643,20 @@ impl Handler for AppHandler {
         Ok(self.window_panes(&label, Some(caller)))
     }
 
-    fn panes(&self) -> Result<Vec<PaneInfo>, String> {
+    fn panes(&self) -> Result<PaneInventory, String> {
         let windows = self.0.state::<WindowSessions>().labels();
-        Ok(windows
+        let panes: Vec<_> = windows
             .iter()
             .flat_map(|label| self.window_panes(label, None))
-            .collect())
+            .collect();
+        let focused_pane = self
+            .0
+            .state::<PaneOrders>()
+            .focused_pane(&self.0.state::<LastFocused>(), &panes);
+        Ok(PaneInventory {
+            panes,
+            focused_pane,
+        })
     }
 
     fn attention(
@@ -760,7 +781,9 @@ impl AppHandler {
             self.0.state::<PaneOwners>(),
         );
         let marks = self.0.state::<Attention>().marks();
-        let PaneOrder { tabs, minimized } = self.0.state::<PaneOrders>().get(label);
+        let PaneOrder {
+            tabs, minimized, ..
+        } = self.0.state::<PaneOrders>().get(label);
         let grid = list_order(&tabs);
         grid_order(self.0.state::<WindowSessions>().sessions(label), &grid)
             .into_iter()
@@ -1000,6 +1023,64 @@ mod tests {
 
     use super::*;
     use crate::RepoInfo;
+
+    #[test]
+    fn inventory_focus_follows_only_the_last_focused_windows_visible_terminal() {
+        let orders = PaneOrders::default();
+        let last = LastFocused::default();
+        let mut panes = [
+            PaneInfo {
+                id: 1,
+                window: "main".into(),
+                ..PaneInfo::default()
+            },
+            PaneInfo {
+                id: 2,
+                window: "main".into(),
+                ..PaneInfo::default()
+            },
+            PaneInfo {
+                id: 3,
+                window: "window-1".into(),
+                ..PaneInfo::default()
+            },
+        ];
+        let report = |label: &str, focused_pane| {
+            orders.0.lock().unwrap().insert(
+                label.into(),
+                PaneOrder {
+                    focused_pane,
+                    ..PaneOrder::default()
+                },
+            );
+        };
+        report("main", Some(1));
+        report("window-1", Some(3));
+        assert_eq!(orders.focused_pane(&last, &panes), None);
+
+        last.set("main");
+        assert_eq!(orders.focused_pane(&last, &panes), Some(1));
+        // A report from a background window must not take focus, even after the app loses OS focus.
+        report("window-1", None);
+        assert_eq!(orders.focused_pane(&last, &panes), Some(1));
+        last.set("window-1");
+        assert_eq!(orders.focused_pane(&last, &panes), None);
+        report("window-1", Some(3));
+        assert_eq!(orders.focused_pane(&last, &panes), Some(3));
+        // Window 1 closed while the app was inactive: do not fall back to main.
+        orders.forget("window-1");
+        last.forget("window-1");
+        assert_eq!(orders.focused_pane(&last, &panes[..2]), None);
+
+        last.set("main");
+        panes[0].minimized = true;
+        assert_eq!(orders.focused_pane(&last, &panes[..2]), None);
+        report("main", Some(2));
+        assert_eq!(orders.focused_pane(&last, &panes[..2]), Some(2));
+        assert_eq!(orders.focused_pane(&last, &panes[..1]), None);
+        panes[1].window = "window-1".into();
+        assert_eq!(orders.focused_pane(&last, &panes[..2]), None);
+    }
 
     #[test]
     fn cli_links_the_appimage_file_not_its_mount() {

@@ -101,10 +101,10 @@ describe("Tauri backend pane control", () => {
     expect(invoke.mock.calls).toEqual([["pane_open_done", args]]);
   });
 
-  it("Own and opened panes, Minimized pane listed: the window reports its sessions tab by tab and its minimized ones", async () => {
+  it.each([7, null])("Reports the pane layout with selected terminal %s", async (focusedPane) => {
     invoke.mockClear();
-    await tauriBackend().paneControl?.setOrder([[4, 2], [7]], [2]);
-    expect(invoke.mock.calls).toEqual([["pane_order_set", { tabs: [[4, 2], [7]], minimized: [2] }]]);
+    await tauriBackend().paneControl?.setOrder([[4, 2], [7]], [2], focusedPane);
+    expect(invoke.mock.calls).toEqual([["pane_order_set", { tabs: [[4, 2], [7]], minimized: [2], focusedPane }]]);
   });
 
   const closes: [string, string | undefined, Record<string, unknown>][] = [
