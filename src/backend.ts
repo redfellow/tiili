@@ -82,9 +82,9 @@ export interface PaneControl {
   minimized(requestId: number, error?: string): Promise<void>;
   /**
    * Tells the app this window's sessions tab by tab in strip order, each in grid order (left to right, top to
-   * bottom) followed by the tab's minimized panes, which `tiili list` follows, and which of them are `minimized`.
+   * bottom) followed by the tab's minimized panes, and the selected terminal session of the shown tab, if any.
    */
-  setOrder(tabs: SessionId[][], minimized: SessionId[]): Promise<void>;
+  setOrder(tabs: SessionId[][], minimized: SessionId[], focusedPane: SessionId | null): Promise<void>;
   /** Answers read request `requestId`: the pane's text, else why it could not be read. */
   read(requestId: number, result: { text: string } | { error: string }): Promise<void>;
   /** Shares session `id`'s pane with agents, so `tiili read` and `tiili send` from any pane reach it, or stops. */

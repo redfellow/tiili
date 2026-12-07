@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::thread;
 
 use crate::control::{
-    done_reply, error_reply, listed_reply, opened_reply, parse_request_with, text_reply, CliError,
-    Op, PaneInfo, Request,
+    done_reply, error_reply, listed_reply, opened_reply, panes_reply, parse_request_with,
+    text_reply, CliError, Op, PaneInfo, Request,
 };
 use crate::pty::SessionId;
 
@@ -28,6 +28,13 @@ pub struct OpenRequest {
     pub path: Option<String>,
     pub key: Option<String>,
     pub minimized: bool,
+}
+
+/// The read-only pane inventory and the selected terminal of the last focused window.
+#[derive(Default)]
+pub struct PaneInventory {
+    pub panes: Vec<PaneInfo>,
+    pub focused_pane: Option<SessionId>,
 }
 
 /// Carries out requests that passed the token check, for the pane `caller` they came from.
@@ -83,7 +90,7 @@ pub trait Handler: Send + Sync + 'static {
 
     /// Every pane of every window, window by window, for the token-free `panes` request: what `list` reports,
     /// without what only the caller's own panes have (`self`, `opened_by_you`, `key`).
-    fn panes(&self) -> Result<Vec<PaneInfo>, String>;
+    fn panes(&self) -> Result<PaneInventory, String>;
 }
 
 /// The reply line (without its newline) to request `line`, checked against this run's `token`.
@@ -121,7 +128,7 @@ pub fn respond_with(line: &str, token: &str, agent: &str, handler: &dyn Handler)
             Err(error) => error_reply(&CliError::OpenFailed(error)),
         },
         Ok(Request { op: Op::Panes, .. }) => match handler.panes() {
-            Ok(panes) => listed_reply(&panes),
+            Ok(inventory) => panes_reply(&inventory.panes, inventory.focused_pane),
             Err(error) => error_reply(&CliError::ListFailed(error)),
         },
         Ok(Request { pane, op: Op::List }) => match handler.list(pane) {

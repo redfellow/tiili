@@ -225,8 +225,9 @@ export class Panes {
   private wheelCarried = 0;
   /** The window title last set, so an unchanged one is not set again. */
   private shownTitle = "tiili >_";
-  /** The session order last reported to the app, for `tiili list`. */
+  /** The pane order and selection last reported to the app. */
   private reportedOrder = "";
+  private orderReportQueued = false;
   /** Every marked session app-wide, so a pane that arrives from another window shows its mark. */
   private marks = new Map<number, AttentionMark>();
   /** Every session app-wide the user shared with agents, so `tiili read` and `tiili send` from any pane reach it. */
@@ -745,6 +746,7 @@ export class Panes {
 
   /** After another tab is shown: its focused pane takes the keyboard, the window's name and title follow it. */
   private shownChanged(): void {
+    this.reportOrder();
     const tab = this.tab;
     const pane = tab.current();
     if (pane) {
@@ -1800,9 +1802,11 @@ export class Panes {
   /** Marks pane `index` as tab `tab`'s focused pane; in the shown tab the window's name and title follow it. */
   private markFocused(tab: Tab, index: number): void {
     if (index < 0) return;
+    const changed = tab.focused !== index;
     tab.markFocused(index);
     this.scheduleSave();
     if (tab.shown) {
+      if (changed) this.reportOrder();
       if (document.hasFocus()) this.clearCurrent();
       this.reportName();
       this.showTitle();
@@ -2031,19 +2035,21 @@ export class Panes {
     await this.saveZenWidth(columns);
   }
 
-  /**
-   * Tells the app the panes' sessions when their order changed, so `tiili list` follows the window: tab by tab in
-   * strip order, in grid order inside each tab followed by the tab's minimized panes.
-   */
+  /** Reports the pane layout and selection together, after any synchronous tab and grid changes have settled. */
   private reportOrder(): void {
     const control = this.backend.paneControl;
-    if (!control) return;
-    const tabs = this.tabSessions();
-    const minimized = this.minimized.flatMap((entry) => (entry.pane.session === undefined ? [] : [entry.pane.session]));
-    const order = JSON.stringify([tabs, minimized]);
-    if (order === this.reportedOrder) return;
-    this.reportedOrder = order;
-    control.setOrder(tabs, minimized).catch(() => undefined);
+    if (!control || this.orderReportQueued) return;
+    this.orderReportQueued = true;
+    queueMicrotask(() => {
+      this.orderReportQueued = false;
+      const tabs = this.tabSessions();
+      const minimized = this.minimized.flatMap((entry) => (entry.pane.session === undefined ? [] : [entry.pane.session]));
+      const focusedPane = this.current()?.session ?? null;
+      const order = JSON.stringify([tabs, minimized, focusedPane]);
+      if (order === this.reportedOrder) return;
+      this.reportedOrder = order;
+      control.setOrder(tabs, minimized, focusedPane).catch(() => undefined);
+    });
   }
 
   /**

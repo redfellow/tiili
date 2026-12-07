@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use tiili_lib::control::{
     parse_reply, request_line, AttentionRecord, CliError, Op, PaneInfo, Reply, RunningRecord,
 };
-use tiili_lib::control_server::{bind, respond, Handler, OpenRequest};
+use tiili_lib::control_server::{bind, respond, Handler, OpenRequest, PaneInventory};
 use tiili_lib::pty::SessionId;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -20,7 +20,7 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 type Seen = Vec<(SessionId, Op)>;
 
 #[derive(Default)]
-struct Recorder(Mutex<Seen>);
+struct Recorder(Mutex<Seen>, Option<SessionId>);
 
 impl Handler for Recorder {
     fn open(&self, caller: SessionId, request: OpenRequest) -> Result<(SessionId, bool), String> {
@@ -151,14 +151,18 @@ impl Handler for Recorder {
         }
     }
 
-    fn panes(&self) -> Result<Vec<PaneInfo>, String> {
+    fn panes(&self) -> Result<PaneInventory, String> {
         self.0.lock().unwrap().push((0, Op::Panes));
-        Ok(vec![PaneInfo {
-            is_self: false,
-            key: None,
-            opened_by_you: false,
-            ..tmp_pane(3)
-        }])
+        Ok(PaneInventory {
+            panes: vec![PaneInfo {
+                is_self: false,
+                key: None,
+                opened_by_you: false,
+                minimized: false,
+                ..tmp_pane(3)
+            }],
+            focused_pane: self.1,
+        })
     }
 }
 
@@ -195,6 +199,10 @@ fn temp_dir(name: &str) -> PathBuf {
 }
 
 fn ask(socket: &Path, line: &str) -> Result<Reply, CliError> {
+    parse_reply(&ask_raw(socket, line))
+}
+
+fn ask_raw(socket: &Path, line: &str) -> String {
     let mut stream = UnixStream::connect(socket).expect("socket accepts");
     stream
         .write_all(format!("{line}\n").as_bytes())
@@ -203,7 +211,7 @@ fn ask(socket: &Path, line: &str) -> Result<Reply, CliError> {
     BufReader::new(stream)
         .read_line(&mut reply)
         .expect("reply read");
-    parse_reply(&reply)
+    reply
 }
 
 /// Local control endpoint: the socket is 0600 in a 0700 folder and goes away with the server.
@@ -471,10 +479,13 @@ fn minimize_and_restore_reach_the_handler_as_sent() {
 #[ignore = "host: binds a Unix socket, which the sandbox refuses; the cargo-test-host release check runs it"]
 fn panes_are_listed_without_a_token() {
     let dir = temp_dir("panes");
-    let recorder = Arc::new(Recorder::default());
+    let recorder = Arc::new(Recorder(Mutex::default(), Some(3)));
     let server = bind(&dir, TOKEN.into(), recorder.clone()).expect("binds");
     let socket = PathBuf::from(server.endpoint());
-    match ask(&socket, r#"{"protocol":1,"op":"panes"}"#) {
+    let answer = ask_raw(&socket, r#"{"protocol":1,"op":"panes"}"#);
+    let json: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(json.get("focusedPane"), Some(&serde_json::json!(3)));
+    match parse_reply(&answer) {
         Ok(Reply::Listed(panes)) => {
             assert_eq!(panes.len(), 1);
             assert_eq!(
@@ -494,6 +505,8 @@ fn panes_are_listed_without_a_token() {
 fn panes_need_no_token_but_list_still_does() {
     let recorder = Recorder::default();
     let listed = respond(r#"{"protocol":1,"op":"panes"}"#, TOKEN, &recorder);
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(json.get("focusedPane"), Some(&serde_json::Value::Null));
     assert!(
         matches!(parse_reply(&listed), Ok(Reply::Listed(p)) if p.len() == 1),
         "{listed}"
@@ -501,6 +514,11 @@ fn panes_need_no_token_but_list_still_does() {
     let refused = respond(r#"{"protocol":1,"pane":3,"op":"list"}"#, TOKEN, &recorder);
     assert!(refused.contains(r#""code":"bad_token""#), "{refused}");
     assert_eq!(*recorder.0.lock().unwrap(), vec![(0, Op::Panes)]);
+
+    let listed = respond(&request_line(TOKEN, 3, &Op::List), TOKEN, &recorder);
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(json.get("focusedPane"), None);
+    assert!(matches!(parse_reply(&listed), Ok(Reply::Listed(p)) if p[0].is_self));
 }
 
 /// An agent outside tiili: `tiili mcp` finds the app through its discovery file, private to the user, and with the

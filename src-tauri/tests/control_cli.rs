@@ -151,7 +151,7 @@ mod listener {
     use std::sync::{Arc, Mutex};
 
     use tiili_lib::control::{CliError, Op, PaneInfo, RunningRecord};
-    use tiili_lib::control_server::{bind, Handler, OpenRequest};
+    use tiili_lib::control_server::{bind, Handler, OpenRequest, PaneInventory};
     use tiili_lib::pty::SessionId;
 
     use super::*;
@@ -285,8 +285,8 @@ mod listener {
             }
         }
 
-        fn panes(&self) -> Result<Vec<PaneInfo>, String> {
-            Ok(Vec::new())
+        fn panes(&self) -> Result<PaneInventory, String> {
+            Ok(PaneInventory::default())
         }
     }
 
