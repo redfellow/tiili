@@ -1,3 +1,4 @@
+import { blendHex } from "./search";
 import type { ThemeId } from "./settings";
 
 /** The tokens each fixed theme sets; anything else (spacing, type, tints) stays as tiili.css defines it. */
@@ -192,21 +193,124 @@ export function themeById(id: ThemeId): Theme {
   return THEMES.find((theme) => theme.id === id) ?? THEMES[0];
 }
 
+/** How far a dark theme's background goes towards white at the slider's bright end: a little brighter. */
+export const DARK_LIFT = 0.08;
+/** How far a light theme's background goes towards its gap colour at the slider's dark end: somewhat less bright. */
+export const LIGHT_DIP = 0.5;
+
 /**
- * Applies a theme to the app: a fixed theme sets its tokens inline on `root` and pins the brand light or dark set
- * for everything else; System clears them so tiili.css follows the OS.
+ * A theme's background `colour` at background brightness `brightness` (-100–100; 0 leaves it as it is). A dark
+ * theme's goes to pure black at -100 and a little brighter at 100; a light theme's goes to pure white at 100 and at
+ * -100 halfway to its `gap` colour (`--term-gap`), so the panes still stand apart from the gaps between them.
  */
-export function applyTheme(id: ThemeId, root: HTMLElement = document.documentElement): void {
+export function adjustBackground(colour: string, brightness: number, kind: "light" | "dark", gap: string): string {
+  const t = Math.min(1, Math.max(-1, brightness / 100));
+  // tokens-allow: the ends the slider reaches, not theme colours
+  const [black, white] = ["#000000", "#FFFFFF"];
+  if (t === 0) return colour;
+  if (t > 0) return blendHex(white, colour, kind === "dark" ? t * DARK_LIFT : t);
+  return blendHex(kind === "dark" ? black : gap, colour, kind === "dark" ? -t : -t * LIGHT_DIP);
+}
+
+/** The tokens the theme paints with its pane background: `--term-bg`, and `--bg` and `--surface` where they match it. */
+const BACKGROUND_TOKENS = ["--term-bg", "--bg", "--surface"] as const;
+
+/** The text each background token carries, which must stay readable on it. */
+const TEXT_ON: Record<(typeof BACKGROUND_TOKENS)[number], ThemeToken[]> = {
+  "--term-bg": ["--term-fg"],
+  "--bg": ["--fg", "--muted"],
+  "--surface": ["--fg", "--muted"],
+};
+
+/** The contrast text keeps on an adjusted background: 4.5:1, or the theme's own where that is already lower. */
+const READABLE = 4.5;
+
+/** Steps the readability check tries, from the asked brightness back towards 0. */
+const READABLE_STEPS = 100;
+
+/**
+ * The tokens background brightness `brightness` changes in a light or dark theme with `tokens`: the pane background
+ * (`--term-bg`), and the window background and surface (title chips) where the theme gives them the same colour, so
+ * panes and their title rows stay one ground. The gaps, the top bar and the Zen side area (`--term-gap`) keep the
+ * theme's. Where the asked brightness would leave the text on them under 4.5:1 (or under the theme's own contrast, if
+ * that is lower), the background goes only as far as the text stays readable.
+ */
+export function backgroundTokens(
+  tokens: Partial<Record<ThemeToken, string>>,
+  kind: "light" | "dark",
+  brightness: number,
+): Partial<Record<ThemeToken, string>> {
+  const ground = tokens["--term-bg"];
+  const gap = tokens["--term-gap"];
+  if (!ground || !gap || brightness === 0) return {};
+  const names = BACKGROUND_TOKENS.filter((name) => tokens[name]?.toUpperCase() === ground.toUpperCase());
+  const texts = names.flatMap((name) => TEXT_ON[name]).map((name) => tokens[name]).filter((text) => text !== undefined);
+  const readable = (background: string) =>
+    texts.every((text) => contrast(text, background) >= Math.min(READABLE, contrast(text, ground)));
+  let adjusted = ground;
+  for (let step = READABLE_STEPS; step > 0; step--) {
+    const candidate = adjustBackground(ground, (brightness * step) / READABLE_STEPS, kind, gap);
+    if (readable(candidate)) {
+      adjusted = candidate;
+      break;
+    }
+  }
+  return Object.fromEntries(names.map((name) => [name, adjusted]));
+}
+
+/** Where {@link applyTheme} paints: the root element and whether the OS is dark now (for System). */
+export interface ThemeTarget {
+  root: HTMLElement;
+  prefersDark: () => boolean;
+}
+
+function documentTarget(): ThemeTarget {
+  return {
+    root: document.documentElement,
+    prefersDark: () => window.matchMedia("(prefers-color-scheme: dark)").matches,
+  };
+}
+
+/**
+ * Applies a theme to the app: a fixed theme sets its tokens inline on the root and pins the brand light or dark set
+ * for everything else; System clears them so tiili.css follows the OS. A `brightness` other than 0 then sets the
+ * background tokens inline too, for System from tiili Light or tiili Dark as the OS is now: call it again when the
+ * OS switches.
+ */
+export function applyTheme(id: ThemeId, brightness = 0, target: ThemeTarget = documentTarget()): void {
+  const { root } = target;
   const theme = themeById(id);
   for (const name of THEME_TOKENS) root.style.removeProperty(name);
-  if (theme.kind === "system") {
-    delete root.dataset.theme;
-    return;
-  }
-  root.dataset.theme = theme.kind;
-  for (const [name, value] of Object.entries(theme.tokens)) {
+  if (theme.kind === "system") delete root.dataset.theme;
+  else root.dataset.theme = theme.kind;
+  const kind = theme.kind === "system" ? (target.prefersDark() ? "dark" : "light") : theme.kind;
+  // System's tokens come from tiili.css, which holds the brand sets tiili Light and tiili Dark repeat.
+  const tokens = theme.kind === "system" ? themeById(kind === "dark" ? "tiili-dark" : "tiili-light").tokens : theme.tokens;
+  const shown = theme.kind === "system" ? {} : { ...theme.tokens };
+  if (brightness !== 0) Object.assign(shown, backgroundTokens(tokens, kind, brightness));
+  for (const [name, value] of Object.entries(shown)) {
     if (value) root.style.setProperty(name, value);
   }
+}
+
+/**
+ * Applies `current()`'s theme and background brightness now, and again whenever the OS switches light and dark while
+ * it is System with a brightness set, since that background comes from tiili Light or tiili Dark. Call it before any
+ * terminal follows the OS, so they read the new background.
+ */
+export function showTheme(
+  current: () => { theme: ThemeId; backgroundBrightness: number },
+  media: { addEventListener(type: "change", listener: () => void): void } =
+    window.matchMedia("(prefers-color-scheme: dark)"),
+  target?: ThemeTarget,
+): () => void {
+  const apply = () => applyTheme(current().theme, current().backgroundBrightness, target);
+  apply();
+  media.addEventListener("change", () => {
+    const { theme, backgroundBrightness } = current();
+    if (theme === "system" && backgroundBrightness !== 0) apply();
+  });
+  return apply;
 }
 
 /** Whether a theme shows light or dark: System follows the OS, dark when `prefersDark`. */

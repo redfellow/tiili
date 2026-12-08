@@ -178,8 +178,16 @@ export const SCROLLBACK_RANGE = { min: 1000, max: 100000, step: 1 } as const;
 /** Allowed range of the inactive opacity. */
 export const INACTIVE_OPACITY = { min: 0.3, max: 1, step: 0.01 } as const;
 
+/**
+ * Allowed range of the background brightness: -100 is the theme's darkest background, 0 its own, 100 its brightest.
+ * See `adjustBackground` in themes.ts.
+ */
+export const BACKGROUND_BRIGHTNESS = { min: -100, max: 100, step: 1 } as const;
+
 export interface Settings {
   theme: ThemeId;
+  /** Darkens or brightens the theme's pane background, -100–100; 0 keeps the theme's own. Applies in every window. */
+  backgroundBrightness: number;
   font: FontSettings;
   cursor: CursorSettings;
   tiling: TilingSettings;
@@ -215,6 +223,7 @@ export function fontFamilyList(family: string): string {
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "koski",
+  backgroundBrightness: 0,
   font: {
     family: DEFAULT_FONT_FAMILY,
     size: 13,
@@ -287,6 +296,8 @@ export function normalize(value: unknown): Settings {
   const attention = isRecord(raw.attention) ? raw.attention : {};
   return {
     theme: THEME_IDS.includes(raw.theme as ThemeId) ? (raw.theme as ThemeId) : DEFAULT_SETTINGS.theme,
+    backgroundBrightness: number(raw.backgroundBrightness, DEFAULT_SETTINGS.backgroundBrightness,
+      BACKGROUND_BRIGHTNESS),
     font: {
       family: family(font.family),
       size: number(font.size, defaults.size, FONT_RANGES.size),

@@ -7,7 +7,7 @@ import {
 import { TILING_MODES, type TilingMode } from "./layout";
 import { MIN_RESPONSIVE_LINE_HEIGHT, MIN_RESPONSIVE_SIZE, RESPONSIVE_STRENGTH } from "./responsive";
 import {
-  APP_ICONS, type AppIcon, BOUNCE_MODES, type BounceMode, CONFIRM_CLOSE, type ConfirmClose, CURSOR_STYLES, ctrlCCopies, ctrlCCopyFor, ctrlVPasteFor, ctrlVPastes, type CursorStyle,
+  APP_ICONS, type AppIcon, BACKGROUND_BRIGHTNESS, BOUNCE_MODES, type BounceMode, CONFIRM_CLOSE, type ConfirmClose, CURSOR_STYLES, ctrlCCopies, ctrlCCopyFor, ctrlVPasteFor, ctrlVPastes, type CursorStyle,
   DEFAULT_FONT_FAMILY, DEFAULT_SETTINGS, FONT_RANGES, fontFamilyList, INACTIVE_OPACITY, normalize, NOTIFY_MODES,
   type NotifyMode,
   type PromptId, SCROLLBACK_RANGE, type Settings, ZEN_WIDTH_RANGE,
@@ -15,6 +15,7 @@ import {
 import { PROMPT_STYLES, type PromptSegment } from "./promptStyles";
 import { REMOTE_SNIPPETS, type RemoteShell } from "./remoteSnippets";
 import { createSettingsSession, dirty, same, turnsOffRestore, whileTyping } from "./settingsSession";
+import { resetOnRightClick } from "./sliderReset";
 import { THEMES, type Theme } from "./themes";
 import { clipboardFailureMessage, showError } from "./toast";
 import { fallbackCell, pictureWindowSize, type PictureWindow, tilingPicture } from "./tilingPicture";
@@ -174,8 +175,11 @@ function numberInput(name: string, range: { min: number; max: number; step: numb
   });
 }
 
-/** A slider with a filled track and a live readout; `input` is the range, `control` the pair to put in a row. */
-function rangeInput(name: string, label: string, range: { min: number; max: number; step: number }) {
+/**
+ * A slider with a filled track and a live readout; `input` is the range, `control` the pair to put in a row.
+ * Right-clicking its thumb puts it back to `fallback`, its default.
+ */
+function rangeInput(name: string, label: string, range: { min: number; max: number; step: number }, fallback: number) {
   const input = numberInput(name, range);
   input.type = "range";
   input.setAttribute("aria-label", label);
@@ -185,6 +189,7 @@ function rangeInput(name: string, label: string, range: { min: number; max: numb
     input.style.setProperty("--fill", `${((input.valueAsNumber - range.min) / (range.max - range.min)) * 100}%`);
   };
   input.addEventListener("input", sync);
+  resetOnRightClick(input, fallback, sync);
   const control = element("div", { className: "settings-range" }, input, out);
   return { input, control, sync };
 }
@@ -671,19 +676,24 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     if (item.id === DEFAULT_SETTINGS.tiling.layout) card.append(defaultTag());
   });
   const responsiveOn = element("input", { type: "checkbox", name: "responsiveEnabled" });
-  const responsiveStrength = rangeInput("responsiveStrength", "Strength", RESPONSIVE_STRENGTH);
-  const size = rangeInput("size", "Size", FONT_RANGES.size);
-  const weight = rangeInput("weight", "Weight", FONT_RANGES.weight);
-  const weightBold = rangeInput("weightBold", "Bold weight", FONT_RANGES.weightBold);
+  const defaults = DEFAULT_SETTINGS;
+  const brightness = rangeInput("backgroundBrightness", "Background brightness", BACKGROUND_BRIGHTNESS,
+    defaults.backgroundBrightness);
+  const responsiveStrength = rangeInput("responsiveStrength", "Strength", RESPONSIVE_STRENGTH,
+    defaults.responsive.strength);
+  const size = rangeInput("size", "Size", FONT_RANGES.size, defaults.font.size);
+  const weight = rangeInput("weight", "Weight", FONT_RANGES.weight, defaults.font.weight);
+  const weightBold = rangeInput("weightBold", "Bold weight", FONT_RANGES.weightBold, defaults.font.weightBold);
   const ligatures = element("input", { type: "checkbox", name: "ligatures" });
   const ligatureExample = element("span", { className: "settings-ligature-example" }, LIGATURE_SAMPLE);
   ligatureExample.setAttribute("aria-hidden", "true");
-  const lineHeight = rangeInput("lineHeight", "Line height", FONT_RANGES.lineHeight);
-  const letterSpacing = rangeInput("letterSpacing", "Letter spacing", FONT_RANGES.letterSpacing);
+  const lineHeight = rangeInput("lineHeight", "Line height", FONT_RANGES.lineHeight, defaults.font.lineHeight);
+  const letterSpacing = rangeInput("letterSpacing", "Letter spacing", FONT_RANGES.letterSpacing,
+    defaults.font.letterSpacing);
   const cursorStyle = segmented("Cursor style",
     CURSOR_STYLES.map((value) => ({ value, label: CURSOR_LABELS[value] })), changed);
   const cursorBlink = element("input", { type: "checkbox", name: "cursorBlink" });
-  const inactiveOpacity = rangeInput("inactiveOpacity", "Opacity", INACTIVE_OPACITY);
+  const inactiveOpacity = rangeInput("inactiveOpacity", "Opacity", INACTIVE_OPACITY, defaults.inactive.opacity);
   const inactiveDesaturate = element("input", { type: "checkbox", name: "inactiveDesaturate" });
   const hoverHighlight = element("input", { type: "checkbox", name: "hoverHighlight" });
   const startupSplash = element("input", { type: "checkbox", name: "startupSplash" });
@@ -694,8 +704,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const altFocusesPanes = element("input", { type: "checkbox", name: "altFocusesPanes" });
   const shareWithAgents = element("input", { type: "checkbox", name: "shareWithAgents" });
   scrollback.setAttribute("aria-label", "Scrollback lines");
-  const zenWidth = numberInput("zenWidth", ZEN_WIDTH_RANGE);
-  zenWidth.setAttribute("aria-label", "Zen width in columns");
+  const zenWidth = rangeInput("zenWidth", "Zen width in columns", ZEN_WIDTH_RANGE, defaults.zen.width);
   const updatesAuto = element("input", { type: "checkbox", name: "updatesAutoCheck" });
   const appIcon = segmented("Dock icon", APP_ICONS.map((value) => ({ value, label: APP_ICON_LABELS[value] })), changed);
   const { place, asks } = APP_ICON_PLACES[options.platform];
@@ -817,7 +826,12 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   };
 
   const styleFields = [
-    section("Theme", undefined, theme.grid),
+    section("Theme", undefined, theme.grid,
+      row("Background", element("span", { className: "settings-row-sub" }, "Brightness"), brightness.control,
+        infoButton("Background brightness",
+          "Darkens or brightens the theme's background in every pane: a dark theme down to pure black, a light " +
+          "theme up to pure white. 0 keeps the theme's own. Right-click a slider's handle to put it back to its " +
+          "default."))),
     section("Prompt",
       "Applies to open panes and new ones in zsh, bash, fish and PowerShell. Default keeps the prompt your own " +
       "shell config sets up (such as powerlevel10k or starship); the others show in its place.",
@@ -893,7 +907,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
           "is running in it (a build, a server or a coding agent) or a tab holds more than one pane, always, or " +
           "never. \"Don't ask again\" in that question sets this to Never.")),
       row("Scrollback lines", scrollback),
-      row("Zen width", zenWidth, element("span", { className: "settings-row-sub" }, "columns"),
+      row("Zen width", zenWidth.control, element("span", { className: "settings-row-sub" }, "columns"),
         infoButton("Zen width",
           `Zen mode (${options.platform === "macos" ? "⇧⌘↩" : "Ctrl+Shift+Enter"}) shows the focused pane alone, ` +
           "centred at this width and at most 90% of the window. Dragging its side edges sets it too."))),
@@ -1109,6 +1123,8 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   );
   const show = (settings: Settings) => {
     theme.show(settings.theme);
+    brightness.input.value = String(settings.backgroundBrightness);
+    brightness.sync();
     prompt.show(settings.prompt);
     renderFamilies(settings.font.family);
     size.input.value = String(settings.font.size);
@@ -1136,7 +1152,8 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     confirmClose.set(settings.behaviour.confirmClose);
     altFocusesPanes.checked = settings.behaviour.altFocusesPanes;
     shareWithAgents.checked = settings.behaviour.shareWithAgents;
-    zenWidth.value = String(settings.zen.width);
+    zenWidth.input.value = String(settings.zen.width);
+    zenWidth.sync();
     updatesAuto.checked = settings.updates.autoCheck;
     appIcon.set(settings.appIcon);
     notify.set(settings.attention.notify);
@@ -1153,6 +1170,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
 
   const read = (): Settings => normalize({
     theme: theme.value(),
+    backgroundBrightness: brightness.input.valueAsNumber,
     font: {
       family: family.value(),
       size: size.input.valueAsNumber,
@@ -1177,7 +1195,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       altFocusesPanes: altFocusesPanes.checked,
       shareWithAgents: shareWithAgents.checked,
     },
-    zen: { width: zenWidth.valueAsNumber },
+    zen: { width: zenWidth.input.valueAsNumber },
     inactive: { opacity: inactiveOpacity.input.valueAsNumber, desaturate: inactiveDesaturate.checked },
     appIcon: appIcon.value(),
     prompt: prompt.value(),
