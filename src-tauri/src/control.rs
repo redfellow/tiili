@@ -3,7 +3,7 @@
 //! ([`control_server`](crate::control_server)) and the CLI ([`cli`](crate::cli)) carry it out.
 //!
 //! A request is one JSON line,
-//! `{"protocol":1,"token","pane","op":"open"|"list"|"attention"|"close"|"minimize"|"restore"|"read"|"send",...}`;
+//! `{"protocol":1,"token","pane","op":"open"|"list"|"attention"|"close"|"minimize"|"restore"|"read"|"send"|"set-resume",...}`;
 //! the reply is one JSON line, `{"ok":true,"protocol":1,"pane":7,"reused":false}`,
 //! `{"ok":true,"protocol":1,"panes":[...]}`, `{"ok":true,"protocol":1,"text":"..."}`,
 //! `{"ok":true,"protocol":1,"done":true}` or `{"ok":false,"protocol":1,"code","error","suggestion"}`. The command line is one table, [`COMMANDS`], and its
@@ -91,6 +91,16 @@ pub enum Op {
         text: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         enter: bool,
+    },
+    /// Record the command that resumes the agent in the caller's own pane (see [`crate::resume`]): `file` is its
+    /// session's transcript, `pid` the agent's process.
+    #[serde(rename = "set-resume")]
+    SetResume {
+        command: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pid: Option<u32>,
     },
     /// List every pane of every window. Read-only, and the one request taken without a token or a `pane`.
     Panes,
@@ -471,6 +481,11 @@ pub fn parse_request_with(line: &str, token: &str, agent: &str) -> Result<Reques
         } if text.is_empty() => {
             return Err(CliError::Malformed("nothing to type".into()));
         }
+        Op::SetResume { command, file, .. } => {
+            if let Some(why) = crate::resume::problem(command, file.as_deref()) {
+                return Err(CliError::Malformed(why.into()));
+            }
+        }
         _ => {}
     }
     Ok(Request {
@@ -813,6 +828,12 @@ pub enum CliCommand {
         target: SessionId,
         text: String,
         enter: bool,
+    },
+    /// `tiili set-resume [--pid PID] [--file PATH] -- COMMAND [ARG...]`.
+    SetResume {
+        command: Vec<String>,
+        file: Option<String>,
+        pid: Option<u32>,
     },
     /// `tiili prompt`.
     Prompt,
@@ -1334,6 +1355,42 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        name: "set-resume",
+        summary: "Record the command that resumes the agent in this pane, offered when the pane is restored",
+        usage: "tiili set-resume [--pid PID] [--file PATH] -- COMMAND [ARG...]",
+        options: &[
+            OptSpec {
+                name: "--pid",
+                value: Some("PID"),
+                summary: "the agent's process: the command is dropped when it ends, and no other may replace it",
+            },
+            OptSpec {
+                name: "--file",
+                value: Some("PATH"),
+                summary: "the session's transcript: the command is offered only while it exists",
+            },
+        ],
+        positionals: &[],
+        rest: Some(ArgSpec {
+            name: "COMMAND",
+            required: true,
+            summary: "the resume command and its arguments",
+        }),
+        needs: PANE_NEEDS,
+        output_text: "nothing",
+        output_schema: None,
+        exit_codes: &[0, 1, 2, 3, 4],
+        errors: &[
+            "usage",
+            "not_in_pane",
+            "unreachable",
+            "bad_token",
+            "malformed_request",
+            "no_such_pane",
+            "bad_reply",
+        ],
+    },
+    CommandSpec {
         name: "prompt",
         summary: "Print the agent intents as text to paste into an agent's prompt, without contacting the app",
         usage: "tiili prompt",
@@ -1684,6 +1741,25 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, CliError> {
                     .map_err(|_| CliError::Usage(format!("send needs a pane id, not {pane}")))?,
                 text,
                 enter,
+            }
+        }
+        "set-resume" => {
+            let command = words.unwrap_or_default();
+            let file = option("--file");
+            if let Some(why) = crate::resume::problem(&command, file.as_deref()) {
+                return Err(CliError::Usage(why.to_string()));
+            }
+            CliCommand::SetResume {
+                command,
+                file,
+                pid: match option("--pid") {
+                    Some(pid) => {
+                        Some(pid.parse().ok().filter(|&p: &u32| p > 0).ok_or_else(|| {
+                            CliError::Usage(format!("--pid needs a process id, not {pid}"))
+                        })?)
+                    }
+                    None => None,
+                },
             }
         }
         "prompt" => CliCommand::Prompt,
@@ -2119,6 +2195,57 @@ mod tests {
         }
     }
 
+    /// Set resume: the command after `--` with its transcript and process, and a resume command that could drive the
+    /// terminal or the shell's history is refused, by the CLI and by the app.
+    #[test]
+    fn set_resume_takes_a_plain_command() {
+        let argv = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_args(&argv(&[
+                "set-resume",
+                "--pid",
+                "7",
+                "--file",
+                "/t.jsonl",
+                "--",
+                "claude",
+                "--resume",
+                "x"
+            ])),
+            Ok(CliCommand::SetResume {
+                command: argv(&["claude", "--resume", "x"]),
+                file: Some("/t.jsonl".into()),
+                pid: Some(7),
+            })
+        );
+        for bad in [
+            &["set-resume"][..],
+            &["set-resume", "--", "omp", "a\nb"],
+            &["set-resume", "--file", "a\x1b", "--", "omp"],
+            &["set-resume", "--pid", "0", "--", "omp"],
+        ] {
+            assert!(
+                matches!(parse_args(&argv(bad)), Err(CliError::Usage(_))),
+                "{bad:?}"
+            );
+        }
+        let line = format!(
+            r#"{{"token":"{TOKEN}","pane":3,"op":"set-resume","command":["omp","\u001b[2J"]}}"#
+        );
+        assert!(matches!(
+            parse_request(&line, TOKEN),
+            Err(CliError::Malformed(_))
+        ));
+        const AGENT: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+        let agent =
+            format!(r#"{{"token":"{AGENT}","pane":3,"op":"set-resume","command":["omp"]}}"#);
+        assert_eq!(
+            parse_request_with(&agent, TOKEN, AGENT).map_err(|e| e.code()),
+            Err("not_shared"),
+            "an agent outside tiili has no pane to record for"
+        );
+    }
+
     /// Refused request carries a code: the error reply has ok false, the code, the message and the suggestion.
     #[test]
     fn refused_request_carries_a_code_and_a_suggestion() {
@@ -2221,6 +2348,16 @@ mod tests {
             Op::Minimize { target: Some(8) },
             Op::Restore { target: None },
             Op::Restore { target: Some(8) },
+            Op::SetResume {
+                command: vec!["omp".into(), "--restore".into(), "/s p/a.jsonl".into()],
+                file: Some("/s p/a.jsonl".into()),
+                pid: Some(77),
+            },
+            Op::SetResume {
+                command: vec!["claude".into()],
+                file: None,
+                pid: None,
+            },
         ] {
             let line = request_line(TOKEN, 9, &op);
             assert!(!line.contains('\n'), "one line: {line}");

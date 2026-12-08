@@ -49,6 +49,9 @@ pub struct Pane {
     /// The name of the program that was running, for shells without the integration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
+    /// What resumes the agent that was running, when it recorded it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<crate::resume::Resume>,
 }
 
 /// A pane that was minimized in its tab, with its grid index then; it reopens minimized.
@@ -213,6 +216,23 @@ pub fn nearest_existing(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// Drops each resume command whose transcript is gone, or was never written, so its pane reopens as one without.
+pub fn drop_unresumable(window: &mut Window) {
+    for tab in &mut window.state.tabs {
+        let minimized = tab.minimized.iter_mut().map(|m| &mut m.pane);
+        for pane in tab.panes.iter_mut().chain(minimized) {
+            let missing = pane
+                .resume
+                .as_ref()
+                .and_then(|resume| resume.file.as_deref())
+                .is_some_and(|file| !std::path::Path::new(file).is_file());
+            if missing {
+                pane.resume = None;
+            }
+        }
+    }
+}
+
 /// Where each saved window opens, in order: its saved geometry when its rectangle is on one of `monitors`,
 /// else the default (no rectangle, so 900×600 centred, not maximised).
 pub fn plan_restore(session: &Session, monitors: &[Rect]) -> Vec<Geometry> {
@@ -302,6 +322,7 @@ impl SessionStore {
             })
         {
             pane.command = None;
+            pane.resume = None;
         }
     }
 

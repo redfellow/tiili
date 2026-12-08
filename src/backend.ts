@@ -172,6 +172,14 @@ export interface PaneAttention {
 export interface RunningCommand {
   command?: string;
   program?: string;
+  /** What resumes the agent that runs, when it recorded it with `tiili set-resume`. */
+  resume?: ResumeCommand;
+}
+
+/** A resume command as an agent recorded it: the command's words and its session's transcript. */
+export interface ResumeCommand {
+  argv: string[];
+  file?: string;
 }
 
 /** Saving this window for the next launch, where the backend keeps a session (the Tauri app). */
@@ -260,6 +268,8 @@ export interface AppEvents {
   "open-shortcuts": undefined;
   "pane-cwd": PaneCwd;
   "pane-command": PaneCommand;
+  /** The pane running this session recorded a resume command. */
+  "pane-resume": SessionId;
   "settings-changed": unknown;
   "settings-preview": unknown;
   "settings-closed": undefined;

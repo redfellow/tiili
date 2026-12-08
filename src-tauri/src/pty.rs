@@ -16,6 +16,8 @@ use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, Pt
 use crate::command::{CommandLineScanner, CommandTracker, Foreground, Running};
 use crate::control::{PANE_VAR, SOCKET_VAR, TOKEN_VAR};
 use crate::cwd::{CwdTracker, PaneCwd};
+use crate::follow::process_alive;
+use crate::resume::{Record, Resume};
 
 /// Called with each chunk the shell writes.
 pub type OutputFn = Box<dyn FnMut(&[u8]) + Send>;
@@ -511,6 +513,40 @@ pub struct SessionRegistry {
     history_dir: OnceLock<PathBuf>,
 }
 
+/// Whether the pane is back at its shell, as far as `record` is concerned: the shell is in front of the
+/// pseudo-terminal.
+#[cfg(unix)]
+fn back_at_shell(session: &PtySession, _record: &Record) -> bool {
+    let shell = session.pid().and_then(|p| i32::try_from(p).ok());
+    shell.is_some() && session.foreground_reader().pgid() == shell
+}
+
+/// Windows cannot read the foreground: a record with a process goes with it, and one without goes once the shell runs
+/// nothing.
+#[cfg(windows)]
+fn back_at_shell(session: &PtySession, record: &Record) -> bool {
+    record.pid.is_none()
+        && session
+            .pid()
+            .is_some_and(|pid| crate::working::shell_child(pid).is_none())
+}
+
+/// Whether process `pid` belongs to the foreground process group `front`; `true` when either cannot be read.
+#[cfg(unix)]
+fn in_foreground(pid: Option<u32>, front: Option<i32>) -> bool {
+    let (Some(pid), Some(front)) = (pid.and_then(|p| i32::try_from(p).ok()), front) else {
+        return true;
+    };
+    // SAFETY: getpgid only reads the process table.
+    let group = unsafe { libc::getpgid(pid) };
+    group < 0 || group == front
+}
+
+#[cfg(windows)]
+fn in_foreground(_pid: Option<u32>, _front: Option<i32>) -> bool {
+    true
+}
+
 /// The environment variable naming the file whose text tiili's shell integration adds to the shell's history and
 /// then deletes.
 pub const RESTORE_HISTORY_VAR: &str = "TIILI_RESTORE_HISTORY";
@@ -776,6 +812,7 @@ impl SessionRegistry {
             .map_err(to_io)?
             .get(&id)
             .and_then(|l| l.lock().ok()?.line().map(str::to_string));
+        let resume = self.resume(id)?;
         self.with(id, |s| {
             let shell = s.pid().and_then(|p| i32::try_from(p).ok());
             let program = s
@@ -783,8 +820,51 @@ impl SessionRegistry {
                 .read()
                 .filter(|f| Some(f.pgid) != shell)
                 .map(|f| f.name);
-            Ok(Running { command, program })
+            Ok(Running {
+                command,
+                program,
+                resume,
+            })
         })
+    }
+
+    /// Records the resume command an agent in session `id` reports, unless [`crate::resume::accepts`] says the report
+    /// is not the pane's agent's. Returns whether it was taken.
+    pub fn set_resume(&self, id: SessionId, record: Record) -> io::Result<bool> {
+        // What the pane holds may be stale: drop it first, so it keeps nobody out.
+        self.resume(id)?;
+        let in_front = self.with(id, |s| {
+            Ok(in_foreground(record.pid, s.foreground_reader().pgid()))
+        })?;
+        let lines = self.lines.lock().map_err(to_io)?;
+        let mut lines = lines
+            .get(&id)
+            .ok_or_else(|| unknown(id))?
+            .lock()
+            .map_err(to_io)?;
+        let taken = crate::resume::accepts(lines.resume(), record.pid, process_alive, in_front);
+        if taken {
+            lines.set_resume(Some(record));
+        }
+        Ok(taken)
+    }
+
+    /// The resume command session `id` holds, dropping it once its agent has left.
+    fn resume(&self, id: SessionId) -> io::Result<Option<Resume>> {
+        let Some(lines) = self.lines.lock().map_err(to_io)?.get(&id).cloned() else {
+            return Ok(None);
+        };
+        let Some(record) = lines.lock().map_err(to_io)?.resume().cloned() else {
+            return Ok(None);
+        };
+        // A pane started with a program of its own has no shell to come back to; it closes when that ends.
+        let launched = self.launched.lock().map_err(to_io)?.contains_key(&id);
+        let at_shell = !launched && self.with(id, |s| Ok(back_at_shell(s, &record)))?;
+        if crate::resume::gone(&record, process_alive, at_shell) {
+            lines.lock().map_err(to_io)?.set_resume(None);
+            return Ok(None);
+        }
+        Ok(Some(record.resume))
     }
 
     /// What keeps session `id` busy, named for the close dialog, or `None` when it is at its shell, has exited or is

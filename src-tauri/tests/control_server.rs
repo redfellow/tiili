@@ -13,6 +13,7 @@ use tiili_lib::control::{
 };
 use tiili_lib::control_server::{bind, respond, Handler, OpenRequest, PaneInventory};
 use tiili_lib::pty::SessionId;
+use tiili_lib::resume::Record;
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -69,6 +70,19 @@ impl Handler for Recorder {
         if caller == 99 {
             return Err("pane 99 is in no window".into());
         }
+        Ok(())
+    }
+
+    fn set_resume(&self, caller: SessionId, record: Record) -> Result<(), CliError> {
+        let Record { resume, pid } = record;
+        self.0.lock().unwrap().push((
+            caller,
+            Op::SetResume {
+                command: resume.argv,
+                file: resume.file,
+                pid,
+            },
+        ));
         Ok(())
     }
 

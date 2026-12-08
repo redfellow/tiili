@@ -2,9 +2,11 @@
 //! The session file: parsing, private atomic writes, folder fallback, per-window placement and which windows
 //! the store keeps.
 
+use tiili_lib::resume::Resume;
 use tiili_lib::session::{
-    nearest_existing, parse, plan_restore, scrollback_path, write_atomic, write_private, Geometry,
-    MinimizedPane, Pane, Session, SessionStore, Tab, TabState, Window, FILE, VERSION,
+    drop_unresumable, nearest_existing, parse, plan_restore, scrollback_path, write_atomic,
+    write_private, Geometry, MinimizedPane, Pane, Session, SessionStore, Tab, TabState, Window,
+    FILE, VERSION,
 };
 use tiili_lib::window_state::Rect;
 
@@ -288,4 +290,79 @@ fn monitor_unplugged_each_window_falls_back_on_its_own() {
     for ((name, _, expected), got) in cases.iter().zip(planned) {
         assert_eq!(got, *expected, "{name}");
     }
+}
+
+/// Agent with no messages yet, Crash: a resume command whose transcript exists is kept, written and read back, and
+/// one whose transcript is missing is dropped, its pane minimized or not; turning restore off forgets them all.
+#[test]
+fn resume_commands_need_their_transcript() {
+    let dir = temp_dir("resume");
+    let transcript = dir.join("session.jsonl");
+    std::fs::write(&transcript, "{}\n").unwrap();
+    let resume = |file: &std::path::Path| Resume {
+        argv: vec![
+            "omp".into(),
+            "--restore".into(),
+            file.to_string_lossy().into_owned(),
+        ],
+        file: Some(file.to_string_lossy().into_owned()),
+    };
+    let pane = |id, resume| Pane {
+        id,
+        resume: Some(resume),
+        ..Pane::default()
+    };
+    let mut window = Window {
+        label: "main".into(),
+        state: TabState {
+            tabs: vec![Tab {
+                panes: vec![
+                    pane(1, resume(&transcript)),
+                    pane(2, resume(&dir.join("never-written.jsonl"))),
+                    pane(
+                        3,
+                        Resume {
+                            argv: vec!["claude".into()],
+                            file: None,
+                        },
+                    ),
+                ],
+                minimized: vec![MinimizedPane {
+                    pane: pane(4, resume(&dir.join("gone.jsonl"))),
+                    at: 0,
+                }],
+                ..Tab::default()
+            }],
+            active_tab: 0,
+        },
+        ..Window::default()
+    };
+    let session = Session {
+        windows: vec![window.clone()],
+        ..Session::default()
+    };
+    write_atomic(&dir, &session).unwrap();
+    let read = parse(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+    assert_eq!(
+        read.windows[0].state.tabs[0].panes[0].resume,
+        Some(resume(&transcript))
+    );
+
+    drop_unresumable(&mut window);
+    let tab = &window.state.tabs[0];
+    let kept: Vec<bool> = tab
+        .panes
+        .iter()
+        .chain(tab.minimized.iter().map(|m| &m.pane))
+        .map(|p| p.resume.is_some())
+        .collect();
+    assert_eq!(kept, [true, false, true, false]);
+
+    let mut store = SessionStore::default();
+    store.update("main", window.state.clone());
+    store.forget_commands();
+    assert!(store.session().windows[0].state.tabs[0]
+        .all_panes()
+        .all(|p| p.resume.is_none()));
+    let _ = std::fs::remove_dir_all(&dir);
 }

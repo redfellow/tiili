@@ -24,6 +24,7 @@ pub mod mcp;
 pub mod notes;
 pub mod pty;
 pub mod repo;
+pub mod resume;
 pub mod session;
 mod session_app;
 pub mod settings;

@@ -212,13 +212,14 @@ pub fn restore(app: &tauri::App) -> tauri::Result<()> {
         })
         .collect();
     let places = session::plan_restore(&saved, &monitors);
-    for (index, ((window, geometry), scrollback)) in saved
+    for (index, ((mut window, geometry), scrollback)) in saved
         .windows
         .into_iter()
         .zip(places)
         .zip(scrollback)
         .enumerate()
     {
+        session::drop_unresumable(&mut window);
         let target = if index == 0 {
             main.clone()
         } else {

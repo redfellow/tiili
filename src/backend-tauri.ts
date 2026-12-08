@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { message } from "@tauri-apps/plugin-dialog";
 import type { AttentionMark } from "./attention";
-import type { Backend, BusyEverywhere, MenuItem, MovePayload, RunningCommand, SessionId, UnsavedChoice } from "./backend";
+import type { Backend, BusyEverywhere, MenuItem, MovePayload, ResumeCommand, RunningCommand, SessionId, UnsavedChoice } from "./backend";
 import { noteListeners, type NotesChanged } from "./heynoteStore";
 import type { IntegrationOutcome, IntegrationStatus } from "./integrations";
 import { currentPlatform, type Platform } from "./keymap";
@@ -180,10 +180,15 @@ export function tauriBackend(): Backend {
       clearScrollback: () => invoke("session_clear_scrollback"),
       flushed: () => invoke("session_flushed"),
       running: async (id) => {
-        const running = await invoke<{ command: string | null; program: string | null }>("pty_running", { id });
+        const running = await invoke<{
+          command: string | null;
+          program: string | null;
+          resume: ResumeCommand | null;
+        }>("pty_running", { id });
         const result: RunningCommand = {};
         if (running.command) result.command = running.command;
         if (running.program) result.program = running.program;
+        if (running.resume) result.resume = running.resume;
         return result;
       },
     },

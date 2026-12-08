@@ -2,8 +2,9 @@
 //! files are embedded in the binary, so an install needs nothing but tiili and the agent:
 //!
 //! - `omp-subagent-panes`: the Oh My Pi extension in `integrations/subagent-panes/omp/`, written to
-//!   `<app data>/integrations/omp-subagent-panes` and linked with `omp plugin link`; turned off with
-//!   `omp plugin uninstall tiili-subagent-panes`, then the folder is removed.
+//!   `<app data>/integrations/omp-subagent-panes` and linked with `omp plugin link` into the default profile and
+//!   every named one ([`OmpFolders`]), and at startup into profiles made since; turned off with
+//!   `omp plugin uninstall tiili-subagent-panes` in each, then the folder is removed.
 //! - `claude-skill`: the tiili-tiles Claude Code skill in `~/.claude/skills/tiili-tiles` (src/claude_skill.rs).
 //! - `claude-subagent-panes`: Claude Code `SubagentStart` and `SubagentStop` hooks running `tiili claude-hook`, added
 //!   to and removed from `~/.claude/settings.json` without touching the user's other settings (src/claude_hook.rs).
@@ -70,7 +71,8 @@ pub const INTEGRATIONS: &[Integration] = &[
         id: OMP_SUBAGENT_PANES,
         name: "Oh My Pi subagent panes",
         description: "When omp runs in a tiili pane, each subagent it starts gets a pane of its own beside it that \
-                      shows the subagent's work as it happens.",
+                      shows the subagent's work as it happens, and the pane offers to resume omp's session when tiili \
+                      reopens. Linked into every omp profile.",
         tool: "omp",
         agent: "Oh My Pi",
     },
@@ -85,7 +87,8 @@ pub const INTEGRATIONS: &[Integration] = &[
         id: CLAUDE_SUBAGENT_PANES,
         name: "Claude Code subagent panes",
         description: "When Claude Code runs in a tiili pane, each subagent it starts gets a pane of its own beside it \
-                      that shows the subagent's work as it happens. Adds two hooks to ~/.claude/settings.json.",
+                      that shows the subagent's work as it happens, and the pane offers to resume Claude Code's \
+                      session when tiili reopens. Adds three hooks to ~/.claude/settings.json.",
         tool: "claude",
         agent: "Claude Code",
     },
@@ -101,17 +104,31 @@ pub struct Ran {
 
 /// Runs external commands: the real one starts a process, tests record what would have run.
 pub trait Runner {
-    /// Runs `program` (a path [`Env::find`] gave) with `args` and `PATH` set to `path`, and waits for it.
-    fn run(&self, program: &Path, args: &[&str], path: &OsStr) -> io::Result<Ran>;
+    /// Runs `program` (a path [`Env::find`] gave) with `args`, `PATH` set to `path` and each of `vars` set, and
+    /// waits for it.
+    fn run(
+        &self,
+        program: &Path,
+        args: &[&str],
+        path: &OsStr,
+        vars: &[(String, OsString)],
+    ) -> io::Result<Ran>;
 }
 
 /// The [`Runner`] that starts real processes, without a console window on Windows.
 pub struct SystemRunner;
 
 impl Runner for SystemRunner {
-    fn run(&self, program: &Path, args: &[&str], path: &OsStr) -> io::Result<Ran> {
+    fn run(
+        &self,
+        program: &Path,
+        args: &[&str],
+        path: &OsStr,
+        vars: &[(String, OsString)],
+    ) -> io::Result<Ran> {
         let mut command = Command::new(program);
         command.args(args).env("PATH", path).stdin(Stdio::null());
+        command.envs(vars.iter().map(|(name, value)| (name, value)));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -135,6 +152,9 @@ pub struct Env<'a> {
     pub home: Option<PathBuf>,
     /// The folders tools are looked up in, in order, and the `PATH` they run with.
     pub path: Vec<PathBuf>,
+    /// The user's shell's values of [`OMP_VARS`], which decide where omp keeps its profiles and plugins: an app
+    /// started from the Dock or a desktop launcher does not have them. omp runs with them set.
+    pub vars: Vec<(String, OsString)>,
     pub runner: &'a dyn Runner,
 }
 
@@ -154,6 +174,14 @@ impl Env<'_> {
 
     fn omp_dir(&self) -> PathBuf {
         omp_dir(&self.app_data)
+    }
+
+    /// The value of variable `name` among [`Env::vars`], when set and not empty.
+    fn var(&self, name: &str) -> Option<&OsStr> {
+        self.vars
+            .iter()
+            .find(|(n, value)| n == name && !value.is_empty())
+            .map(|(_, value)| value.as_os_str())
     }
 }
 
@@ -195,15 +223,31 @@ pub fn search_path(paths: &[Option<&OsStr>]) -> Vec<PathBuf> {
 
 /// Marks the line with the `PATH` among whatever the shell's startup files print.
 const PATH_MARK: &str = "tiili-path:";
+/// Marks each line with one of [`OMP_VARS`], `tiili-env:NAME=value`.
+const VAR_MARK: &str = "tiili-env:";
 
-/// The `PATH` a login shell `shell` sets up, interactive or not, or `None` when it fails, prints nothing or takes
-/// longer than `timeout` (it is then killed). Only the last marked line counts, so startup files that print are
-/// harmless.
-pub fn login_shell_path(shell: &Path, interactive: bool, timeout: Duration) -> Option<OsString> {
+/// The variables omp reads for where it keeps its profiles and plugins, besides `HOME`.
+pub const OMP_VARS: &[&str] = &["PI_CONFIG_DIR", "XDG_DATA_HOME"];
+
+/// What a login shell sets up: its `PATH` and the values of [`OMP_VARS`] it sets.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ShellEnv {
+    pub path: Option<OsString>,
+    pub vars: Vec<(String, OsString)>,
+}
+
+/// What a login shell `shell` sets up, interactive or not, or `None` when it fails, prints nothing or takes longer
+/// than `timeout` (it is then killed). Only the last marked line of each counts, so startup files that print are
+/// harmless. The command works in fish as in POSIX shells.
+pub fn login_shell_env(shell: &Path, interactive: bool, timeout: Duration) -> Option<ShellEnv> {
     let flags: &[&str] = if interactive { &["-l", "-i"] } else { &["-l"] };
+    let mut script = format!(r#"printf '\n{PATH_MARK}%s\n' "$PATH""#);
+    for name in OMP_VARS {
+        script.push_str(&format!(r#"; printf '{VAR_MARK}{name}=%s\n' "${name}""#));
+    }
     let mut child = Command::new(shell)
         .args(flags)
-        .args(["-c", &format!(r#"printf '\n{PATH_MARK}%s\n' "$PATH""#)])
+        .args(["-c", &script])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -224,30 +268,63 @@ pub fn login_shell_path(shell: &Path, interactive: bool, timeout: Duration) -> O
     if !child.wait().ok()?.success() {
         return None;
     }
-    let line = text.lines().rev().find(|line| line.contains(PATH_MARK))?;
-    let (_, path) = line.rsplit_once(PATH_MARK)?;
-    let path = path.trim();
-    (!path.is_empty()).then(|| OsString::from(path))
+    let last = |mark: &str| {
+        let line = text.lines().rev().find(|line| line.contains(mark))?;
+        let (_, value) = line.rsplit_once(mark)?;
+        Some(value.trim().to_string())
+    };
+    let path = last(PATH_MARK)
+        .filter(|path| !path.is_empty())
+        .map(OsString::from);
+    path.as_ref()?;
+    let vars = OMP_VARS
+        .iter()
+        .filter_map(|name| {
+            let value = last(&format!("{VAR_MARK}{name}="))?;
+            (!value.is_empty()).then(|| (name.to_string(), OsString::from(value)))
+        })
+        .collect();
+    Some(ShellEnv { path, vars })
 }
 
-/// The search path this machine gives: on macOS and Linux the `PATH` of the user's shell (`$SHELL`, else `/bin/sh`)
-/// as an interactive login shell, then as a plain login shell, then the app's; on Windows the app's, which already
-/// comes from the registry.
-pub fn system_path() -> Vec<PathBuf> {
+/// The `PATH` a login shell `shell` sets up (see [`login_shell_env`]).
+pub fn login_shell_path(shell: &Path, interactive: bool, timeout: Duration) -> Option<OsString> {
+    login_shell_env(shell, interactive, timeout)?.path
+}
+
+/// The search path this machine gives and the [`OMP_VARS`] tools run with: on macOS and Linux the `PATH` of the
+/// user's shell (`$SHELL`, else `/bin/sh`) as an interactive login shell, then as a plain login shell, then the
+/// app's, and the variables of the first of those shells that answered, else the app's; on Windows the app's, which
+/// already come from the registry.
+pub fn system_env() -> (Vec<PathBuf>, Vec<(String, OsString)>) {
     let app = std::env::var_os("PATH");
     let (interactive, login) = if cfg!(unix) {
         let shell = std::env::var_os("SHELL")
             .filter(|shell| !shell.is_empty())
             .map_or_else(|| PathBuf::from("/bin/sh"), PathBuf::from);
         std::thread::scope(|scope| {
-            let interactive = scope.spawn(|| login_shell_path(&shell, true, LOGIN_SHELL_TIMEOUT));
-            let login = login_shell_path(&shell, false, LOGIN_SHELL_TIMEOUT);
+            let interactive = scope.spawn(|| login_shell_env(&shell, true, LOGIN_SHELL_TIMEOUT));
+            let login = login_shell_env(&shell, false, LOGIN_SHELL_TIMEOUT);
             (interactive.join().ok().flatten(), login)
         })
     } else {
         (None, None)
     };
-    search_path(&[interactive.as_deref(), login.as_deref(), app.as_deref()])
+    let path = |shell: &Option<ShellEnv>| shell.as_ref().and_then(|s| s.path.clone());
+    let dirs = search_path(&[
+        path(&interactive).as_deref(),
+        path(&login).as_deref(),
+        app.as_deref(),
+    ]);
+    let vars = match interactive.or(login) {
+        Some(shell) => shell.vars,
+        None => OMP_VARS
+            .iter()
+            .filter_map(|name| Some((name.to_string(), std::env::var_os(name)?)))
+            .filter(|(_, value)| !value.is_empty())
+            .collect(),
+    };
+    (dirs, vars)
 }
 
 /// Where the omp extension goes: `<app data>/integrations/omp-subagent-panes`.
@@ -334,7 +411,12 @@ pub fn status(env: &Env) -> Vec<Status> {
 fn omp_lists_plugin(env: &Env, omp: &Path) -> Option<bool> {
     let ran = env
         .runner
-        .run(omp, &["plugin", "list", "--json"], &env.joined_path())
+        .run(
+            omp,
+            &["plugin", "list", "--json"],
+            &env.joined_path(),
+            &env.vars,
+        )
         .ok()
         .filter(|ran| ran.success)?;
     let list: serde_json::Value = serde_json::from_str(&ran.stdout).ok()?;
@@ -430,7 +512,7 @@ fn run_omp(env: &Env, omp: &Path, args: &[&str]) -> Result<(), Failure> {
     let fix = format!("Run `{by_hand}` in a terminal to see what omp says.");
     let ran = env
         .runner
-        .run(omp, args, &env.joined_path())
+        .run(omp, args, &env.joined_path(), &env.vars)
         .map_err(|err| Failure {
             error: format!("Could not run omp: {err}"),
             fix: fix.clone(),
@@ -452,6 +534,112 @@ fn run_omp(env: &Env, omp: &Path, args: &[&str]) -> Result<(), Failure> {
     })
 }
 
+/// Where omp keeps its profiles and plugins under `home`, as [`Env::vars`] has omp's variables: its config folder
+/// (`~/.omp`, or the folder `PI_CONFIG_DIR` names under home) and, when it exists, its data folder
+/// `$XDG_DATA_HOME/omp`, which then holds the plugins.
+pub struct OmpFolders {
+    config: PathBuf,
+    data: Option<PathBuf>,
+}
+
+impl OmpFolders {
+    /// omp's folders under `env`'s home, `None` without one.
+    pub fn of(env: &Env) -> Option<Self> {
+        let home = env.home.as_deref()?;
+        let config = home.join(env.var("PI_CONFIG_DIR").unwrap_or(OsStr::new(".omp")));
+        let data = env
+            .var("XDG_DATA_HOME")
+            .map(|dir| Path::new(dir).join("omp"))
+            .filter(|dir| dir.is_dir());
+        Some(Self { config, data })
+    }
+
+    /// omp's named profiles, sorted: the folders of `profiles` in the config folder and in the data folder.
+    pub fn profiles(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::iter::once(&self.config)
+            .chain(&self.data)
+            .flat_map(|root| fs::read_dir(root.join("profiles")).into_iter().flatten())
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| profile_name(name))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The folder omp keeps `profile`'s plugins in (the default profile's when `None`): its folder in the data
+    /// folder when that exists, as omp chooses, else in the config folder.
+    fn plugin_root(&self, profile: Option<&str>) -> PathBuf {
+        let under = |root: &Path| match profile {
+            Some(name) => root.join("profiles").join(name),
+            None => root.to_path_buf(),
+        };
+        self.data
+            .as_deref()
+            .map(under)
+            .filter(|dir| dir.is_dir())
+            .unwrap_or_else(|| under(&self.config))
+    }
+
+    /// Whether omp `profile` (the default one when `None`) has the extension linked, as omp keeps its plugins on
+    /// disk.
+    pub fn linked(&self, profile: Option<&str>) -> bool {
+        let link = self
+            .plugin_root(profile)
+            .join("plugins")
+            .join("node_modules")
+            .join(OMP_PLUGIN);
+        fs::symlink_metadata(link).is_ok()
+    }
+}
+
+/// Whether `name` is a profile name omp takes: a lowercase letter or digit, then up to 63 of those, `.`, `_`, `-`.
+fn profile_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name.len() <= 64
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-_".contains(c))
+}
+
+/// `args` for omp `profile`, the default one when `None`.
+fn in_profile<'a>(profile: Option<&'a str>, args: &[&'a str]) -> Vec<&'a str> {
+    let mut all = match profile {
+        Some(name) => vec!["--profile", name],
+        None => Vec::new(),
+    };
+    all.extend_from_slice(args);
+    all
+}
+
+/// Runs `args` in the default profile and in each of `profiles`, each on its own; the first failure, naming its
+/// profile, once all have run.
+fn run_in_profiles(
+    env: &Env,
+    omp: &Path,
+    profiles: &[String],
+    args: &[&str],
+) -> Result<(), Failure> {
+    let mut first = None;
+    let every = std::iter::once(None).chain(profiles.iter().map(|name| Some(name.as_str())));
+    for profile in every {
+        let ran = run_omp(env, omp, &in_profile(profile, args)).map_err(|failure| match profile {
+            Some(name) => Failure {
+                error: format!("In the omp profile {name}: {}", failure.error),
+                fix: failure.fix,
+            },
+            None => failure,
+        });
+        if let Err(failure) = ran {
+            first.get_or_insert(failure);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
 fn install_omp(env: &Env) -> Result<(), Failure> {
     let omp = find_omp(env)?;
     let dir = env.omp_dir();
@@ -461,7 +649,49 @@ fn install_omp(env: &Env) -> Result<(), Failure> {
     })?;
     // The folder stays when linking fails, so the command in the fix works as it stands.
     let dir_arg = dir.to_string_lossy();
-    run_omp(env, &omp, &["plugin", "link", &dir_arg])
+    let profiles = OmpFolders::of(env)
+        .map(|folders| folders.profiles())
+        .unwrap_or_default();
+    run_in_profiles(env, &omp, &profiles, &["plugin", "link", &dir_arg])
+}
+
+/// Links the installed extension into each omp profile that lacks it, such as one made since it was turned on. Does
+/// nothing when it is not installed or there is no such profile; returns the profiles linked.
+pub fn link_new_profiles(env: &Env) -> Result<Vec<String>, String> {
+    let dir = env.omp_dir();
+    let Some(folders) = OmpFolders::of(env) else {
+        return Ok(Vec::new());
+    };
+    if !dir.join("package.json").is_file() {
+        return Ok(Vec::new());
+    }
+    let missing: Vec<String> = folders
+        .profiles()
+        .into_iter()
+        .filter(|name| !folders.linked(Some(name)))
+        .collect();
+    if missing.is_empty() {
+        return Ok(Vec::new());
+    }
+    let omp = find_omp(env).map_err(|failure| failure.error)?;
+    let dir_arg = dir.to_string_lossy();
+    let mut linked = Vec::new();
+    let mut errors = Vec::new();
+    for name in missing {
+        match run_omp(
+            env,
+            &omp,
+            &in_profile(Some(&name), &["plugin", "link", &dir_arg]),
+        ) {
+            Ok(()) => linked.push(name),
+            Err(failure) => errors.push(format!("{name}: {}", failure.error)),
+        }
+    }
+    if errors.is_empty() {
+        Ok(linked)
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 /// Unlinks the extension from omp, then removes its folder. Without omp on the search path nothing is removed, so
@@ -475,7 +705,17 @@ fn uninstall_omp(env: &Env) -> Result<(), Failure> {
             dir.display()
         ),
     })?;
-    run_omp(env, &omp, &["plugin", "uninstall", OMP_PLUGIN])?;
+    // Profiles that never had it are left alone: omp fails to uninstall a plugin it does not have.
+    let profiles: Vec<String> = OmpFolders::of(env)
+        .map(|folders| {
+            folders
+                .profiles()
+                .into_iter()
+                .filter(|name| folders.linked(Some(name)))
+                .collect()
+        })
+        .unwrap_or_default();
+    run_in_profiles(env, &omp, &profiles, &["plugin", "uninstall", OMP_PLUGIN])?;
     match fs::remove_dir_all(&dir) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => Err(Failure {
             error: format!(
@@ -582,10 +822,12 @@ async fn with_env<T: Send + 'static>(
 ) -> Result<T, String> {
     let (app_data, home) = app_folders(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let (path, vars) = system_env();
         job(&Env {
             app_data,
             home,
-            path: system_path(),
+            path,
+            vars,
             runner: &SystemRunner,
         })
     })
@@ -617,4 +859,24 @@ pub fn refresh_at_startup(app: &AppHandle) {
     if let Err(e) = result {
         eprintln!("tiili: could not refresh the installed integrations: {e}");
     }
+    let Ok((app_data, home)) = app_folders(app) else {
+        return;
+    };
+    if !omp_dir(&app_data).join("package.json").is_file() {
+        return;
+    }
+    // Off the main thread: the login shell says where omp is and where it keeps its profiles, and linking runs omp.
+    std::thread::spawn(move || {
+        let (path, vars) = system_env();
+        let env = Env {
+            app_data,
+            home,
+            path,
+            vars,
+            runner: &SystemRunner,
+        };
+        if let Err(e) = link_new_profiles(&env) {
+            eprintln!("tiili: could not link the omp extension into a profile: {e}");
+        }
+    });
 }

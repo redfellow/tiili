@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use tiili_lib::claude_hook::{
-    has_hooks, mark_started, mark_stopped, open_args, parse, set_hooks, settings_path, with_hooks,
-    without_hooks, Hook, Markers, HOOK_COMMAND, HOOK_MARK,
+    has_hooks, mark_started, mark_stopped, open_args, parse, resume_args, set_hooks, settings_path,
+    with_hooks, without_hooks, Hook, Markers, HOOK_COMMAND, HOOK_MARK,
 };
 use tiili_lib::integrations::{apply, status, Change, Env, Ran, Runner, CLAUDE_SUBAGENT_PANES};
 
@@ -36,6 +36,59 @@ fn markers(dir: &Path, id: &str) -> Markers {
         started: dir.join(format!("{id}.started")),
         done: dir.join(format!("{id}.done")),
     }
+}
+
+/// Claude Code reports its session: SessionStart, on startup or after /clear, records `claude --resume <id>` with
+/// the transcript and Claude Code's process; one inside a subagent, or with an unsafe id, records nothing.
+#[test]
+fn a_session_start_records_how_to_resume_it() {
+    let dir = Path::new("/m");
+    let input = |extra: Value| {
+        let mut input = json!({
+            "session_id": "9b2c-41aa",
+            "transcript_path": "/p/9b2c-41aa.jsonl",
+            "cwd": "/work",
+            "hook_event_name": "SessionStart",
+            "source": "clear",
+        });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        input.to_string()
+    };
+    let hook = parse(&input(json!({})), dir);
+    assert_eq!(
+        hook,
+        Hook::Session {
+            id: "9b2c-41aa".into(),
+            file: Some("/p/9b2c-41aa.jsonl".into()),
+        }
+    );
+    assert_eq!(
+        resume_args(&hook, Some(42)).unwrap(),
+        [
+            "set-resume",
+            "--pid",
+            "42",
+            "--file",
+            "/p/9b2c-41aa.jsonl",
+            "--",
+            "claude",
+            "--resume",
+            "9b2c-41aa"
+        ]
+    );
+    assert_eq!(
+        resume_args(&hook, None).unwrap()[..2],
+        ["set-resume", "--file"]
+    );
+    assert_eq!(parse(&input(json!({"agent_id": "a1"})), dir), Hook::Ignore);
+    assert_eq!(
+        parse(&input(json!({"session_id": "x;rm"})), dir),
+        Hook::Ignore
+    );
+    assert_eq!(resume_args(&Hook::Ignore, None), None);
 }
 
 /// SubagentStart opens a pane keyed to the subagent that follows its transcript; SubagentStop marks it done; helper
@@ -178,6 +231,12 @@ fn hooks_are_added_and_removed_around_the_users_settings() {
     assert_eq!(start.as_array().unwrap().len(), 1, "{added:#}");
     assert_eq!(start[0]["hooks"][0]["command"], HOOK_COMMAND);
     assert_eq!(start[0]["hooks"][0]["async"], true);
+    let session = &added["hooks"]["SessionStart"];
+    assert_eq!(session[0]["hooks"][0]["command"], HOOK_COMMAND);
+    assert_eq!(
+        session[0]["hooks"][0]["async"], true,
+        "Claude Code's start never waits on it"
+    );
     let stop = added["hooks"]["SubagentStop"].as_array().unwrap();
     assert_eq!(stop.len(), 2, "the user's stop hook stays: {added:#}");
     assert_eq!(stop[0]["hooks"][0]["command"], "say done");
@@ -245,7 +304,13 @@ fn settings_file_is_created_or_left_alone_when_unreadable() {
 struct NoRunner;
 
 impl Runner for NoRunner {
-    fn run(&self, _: &Path, args: &[&str], _: &std::ffi::OsStr) -> std::io::Result<Ran> {
+    fn run(
+        &self,
+        _: &Path,
+        args: &[&str],
+        _: &std::ffi::OsStr,
+        _: &[(String, std::ffi::OsString)],
+    ) -> std::io::Result<Ran> {
         panic!("ran {args:?}");
     }
 }
@@ -260,6 +325,7 @@ fn the_integration_row_installs_and_removes_the_hooks() {
         app_data: scratch.0.join("app-data"),
         home: Some(home.clone()),
         path: Vec::new(),
+        vars: Vec::new(),
         runner: &NoRunner,
     };
     let row = |env: &Env| {

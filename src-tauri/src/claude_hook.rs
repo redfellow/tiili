@@ -1,5 +1,5 @@
-//! Claude Code subagent panes: `tiili claude-hook [--pid PID]` is the command of Claude Code's `SubagentStart` and
-//! `SubagentStop` hooks, and this module installs those hooks into `~/.claude/settings.json` for Settings →
+//! Claude Code subagent panes and resume: `tiili claude-hook [--pid PID]` is the command of Claude Code's
+//! `SessionStart`, `SubagentStart` and `SubagentStop` hooks, and this module installs those hooks into `~/.claude/settings.json` for Settings →
 //! Integrations (src/integrations.rs).
 //!
 //! On `SubagentStart` the hook opens a pane beside the one Claude Code runs in, keyed to the subagent, that runs
@@ -7,8 +7,10 @@
 //! folder and Claude Code's process id. On `SubagentStop` it creates that marker, so the pane says the subagent
 //! finished and closes. A Claude Code transcript has no end record of its own, which is why the marker is needed.
 //!
-//! The hook reads the hook's JSON input on stdin. Outside a tiili pane (no `TIILI_SOCKET`), with
-//! `TIILI_SUBAGENT_PANES=0`, or for anything it does not recognise, it does nothing and prints nothing.
+//! On `SessionStart` the hook records `claude --resume <session id>` for the pane (`tiili set-resume`).
+//!
+//! The hook reads the hook's JSON input on stdin. Outside a tiili pane (no `TIILI_SOCKET`), or for anything it does
+//! not recognise, it does nothing and prints nothing; `TIILI_SUBAGENT_PANES=0` turns off the subagent panes only.
 
 use std::fs;
 use std::io;
@@ -28,9 +30,13 @@ pub const HOOK_MARK: &str = "tiili claude-hook";
 /// claude-hook` with the hook's parent, Claude Code, as the process to watch.
 pub const HOOK_COMMAND: &str = r#"[ -z "$TIILI_SOCKET" ] || tiili claude-hook --pid "$PPID""#;
 
-/// The hook events tiili installs its command for, and whether each runs in the background (`async`): opening a
-/// pane must not hold up the subagent, while the stop marker is quick and should land before Claude Code moves on.
-pub const HOOK_EVENTS: &[(&str, bool)] = &[("SubagentStart", true), ("SubagentStop", false)];
+/// The hook events tiili installs its command for, and whether each runs in the background (`async`): recording the
+/// session must not hold up Claude Code's start, opening a pane must not hold up the subagent, while the stop marker is quick and should land before Claude Code moves on.
+pub const HOOK_EVENTS: &[(&str, bool)] = &[
+    ("SessionStart", true),
+    ("SubagentStart", true),
+    ("SubagentStop", false),
+];
 
 /// What one hook call asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +53,13 @@ pub enum Hook {
     },
     /// A subagent stopped: mark it done, if tiili opened a pane for it.
     Stop(Markers),
-    /// Not a subagent hook tiili acts on.
+    /// A session started, resumed or was cleared: record how to resume it.
+    Session {
+        id: String,
+        /// The session's transcript.
+        file: Option<String>,
+    },
+    /// Not a hook tiili acts on.
     Ignore,
 }
 
@@ -78,6 +90,16 @@ pub fn parse(input: &str, markers: &Path) -> Hook {
         return Hook::Ignore;
     };
     let text = |key: &str| input[key].as_str().filter(|s| !s.is_empty());
+    if text("hook_event_name") == Some("SessionStart") {
+        // One inside a subagent is not the pane's session.
+        return match text("session_id").filter(|id| plain_id(id)) {
+            Some(id) if text("agent_id").is_none() => Hook::Session {
+                id: id.to_string(),
+                file: text("transcript_path").map(str::to_string),
+            },
+            _ => Hook::Ignore,
+        };
+    }
     let Some(id) = text("agent_id").filter(|id| plain_id(id)) else {
         return Hook::Ignore;
     };
@@ -137,6 +159,22 @@ pub fn open_args(hook: &Hook, pid: Option<u32>) -> Option<Vec<String>> {
     if let Some(pid) = pid {
         args.extend(["--pid".into(), pid.to_string()]);
     }
+    Some(args)
+}
+
+/// The `tiili set-resume …` arguments that record a started session; `pid` is Claude Code's process.
+pub fn resume_args(hook: &Hook, pid: Option<u32>) -> Option<Vec<String>> {
+    let Hook::Session { id, file } = hook else {
+        return None;
+    };
+    let mut args: Vec<String> = vec!["set-resume".into()];
+    if let Some(pid) = pid {
+        args.extend(["--pid".into(), pid.to_string()]);
+    }
+    if let Some(file) = file {
+        args.extend(["--file".into(), file.clone()]);
+    }
+    args.extend(["--".into(), "claude".into(), "--resume".into(), id.clone()]);
     Some(args)
 }
 

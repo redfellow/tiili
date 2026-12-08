@@ -309,6 +309,7 @@ export class Panes {
     );
     await backend.onAppEvent(PANE_CWD_EVENT, (place) => panes.onCwd(place));
     await backend.onAppEvent(PANE_COMMAND_EVENT, (command) => panes.onCommand(command));
+    await backend.onAppEvent("pane-resume", () => panes.onResume());
     if (backend.attention) {
       await backend.onAppEvent("attention-changed", ({ marks }) => panes.showMarks(marks));
       await backend.onAppEvent("attention-focus", (session) => panes.focusSession(session));
@@ -1368,7 +1369,7 @@ export class Panes {
    * had no pane.
    */
   async restore(restored: Restored): Promise<boolean> {
-    const plan = restorePlans(restored, this.settings().behaviour.restoreScrollback);
+    const plan = restorePlans(restored, this.settings().behaviour.restoreScrollback, this.platform === "windows");
     if (!plan) return false;
     // The window's first tab is the one it opens with; each further tab is added after the others, hidden.
     const tabs = plan.tabs.map((_, index) => (index === 0 ? (this.tabs[0] as Tab) : this.addTab(this.tabs.length)));
@@ -1716,6 +1717,11 @@ export class Panes {
     this.scheduleSave();
   }
 
+  /** A pane recorded its agent's resume command: saved soon, so it survives a crash. */
+  onResume(): void {
+    this.scheduleSave();
+  }
+
   /**
    * Pane `pane` now runs shell session `session`; a `started` one is new rather than moved from another window, and
    * is shared with agents when the settings share every pane.
@@ -1985,6 +1991,7 @@ export class Panes {
     const running = await this.backend.session?.running(session).catch(() => undefined);
     if (running?.command) saved.command = running.command;
     if (running?.program) saved.program = running.program;
+    if (running?.resume) saved.resume = running.resume;
     return saved;
   }
 
