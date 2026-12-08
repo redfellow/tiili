@@ -69,6 +69,47 @@ The user SHALL be able to choose System (brand light/dark following the OS), tii
 - **WHEN** any fixed theme is applied
 - **THEN** its text and muted colours have at least 4.5:1 contrast on its background and surface
 
+### Requirement: Background brightness
+The Style tab's Theme section SHALL have a Background Brightness slider from −100 to 100, default 0 (the theme's own), saved as `backgroundBrightness` and applied live in every window and pane. A dark theme's background SHALL reach pure black at −100 and a little brighter than its own at 100; a light theme's SHALL reach pure white at 100 and, at −100, halfway to its gap colour. Invalid saved values SHALL fall back to 0 and out-of-range ones clamp.
+
+#### Scenario: Pure black panes
+- **WHEN** the theme is Koski and the user drags Brightness to −100
+- **THEN** every pane and its title row show #000000 at once, and the gaps between panes, the top bar and the Zen side area keep Koski's gap colour
+
+#### Scenario: Pure white panes
+- **WHEN** the theme is tiili Light and Brightness is 100
+- **THEN** the panes show #FFFFFF
+
+#### Scenario: Theme's own background
+- **WHEN** Brightness is 0
+- **THEN** each theme shows its own background colours
+
+#### Scenario: System follows the OS
+- **WHEN** the theme is System, Brightness is −100 and the OS switches from light to dark
+- **THEN** the panes show tiili Dark's background at −100, which is #000000
+
+#### Scenario: Invalid saved brightness
+- **WHEN** the settings file has a background brightness of `"dim"`
+- **THEN** the brightness is 0 and the other settings load
+
+### Requirement: Background brightness surfaces
+Background brightness SHALL also change the window background and surface where the theme gives them the pane background's colour, so panes and their title rows stay one ground; the gaps between panes, the top bar and the Zen side area SHALL keep the theme's colour. Where text on a changed background would fall under 4.5:1 (or the theme's own contrast, if lower), the background SHALL go only as far as the text stays readable.
+
+#### Scenario: Readable at either end
+- **WHEN** any fixed theme is shown with Brightness at −100 or 100
+- **THEN** its terminal text, text and muted colours keep at least 4.5:1 (or the theme's own contrast) on the changed backgrounds
+
+### Requirement: Slider reset on right-click
+Right-clicking the thumb of any slider in Settings (Background brightness, Inactive panes Opacity, Size, Weight, Bold weight, Line height, Letter spacing, Responsive text Strength and Zen width) SHALL put that setting back to its default and apply it live, as dragging it there would. A right-click anywhere on a slider SHALL show no context menu; one on the track away from the thumb, or on a disabled slider, SHALL change nothing.
+
+#### Scenario: Reset font size
+- **WHEN** the font size is 20 and the user right-clicks the Size slider's thumb
+- **THEN** the size goes back to 13, the panes redraw at 13 px and no context menu opens
+
+#### Scenario: Right-click on the track
+- **WHEN** the user right-clicks a slider's track away from its thumb
+- **THEN** the value stays and no context menu opens
+
 ### Requirement: Default theme
 Koski SHALL be the default theme and its card in the theme grid SHALL show a "DEFAULT" tag.
 
@@ -159,7 +200,7 @@ The settings dialogue SHALL show seven tabs, Style, Typography, Panes, Keyboard,
 - **THEN** the Style tab is selected
 
 ### Requirement: Settings tab contents
-Style SHALL hold Theme, Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Layout and Panes (Responsive text, Hover, Confirm closing, Scrollback lines, Zen width). Keyboard SHALL hold Clipboard, and Pane focus on Windows and Linux. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
+Style SHALL hold Theme (the theme grid and Background brightness), Prompt and Terminal. Typography SHALL hold Font and the family list. Panes SHALL hold Layout and Panes (Responsive text, Hover, Confirm closing, Scrollback lines, Zen width). Keyboard SHALL hold Clipboard, and Pane focus on Windows and Linux. Notifications SHALL hold Attention. General SHALL hold Shell and App (Startup, Updates, Reopen). Integrations SHALL hold Coding agents and Remote shells.
 
 #### Scenario: Panes tab sections
 - **WHEN** the user opens the Panes tab
@@ -385,7 +426,7 @@ The Panes tab's Panes section SHALL have a "Confirm closing" row choosing When b
 - **THEN** it is When busy and the other settings load
 
 ### Requirement: Zen width setting
-The Panes tab's Panes section SHALL have a "Zen width" field in columns, default 140, range 80–400, saved with the settings and applied in every window. A missing or invalid saved value SHALL fall back to 140; an out-of-range value SHALL clamp.
+The Panes tab's Panes section SHALL have a "Zen width" slider in columns showing its value, default 140, range 80–400, saved with the settings and applied in every window. A missing or invalid saved value SHALL fall back to 140; an out-of-range value SHALL clamp.
 
 #### Scenario: Invalid saved Zen width
 - **WHEN** the settings file has a Zen width of `"wide"`

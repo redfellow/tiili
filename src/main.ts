@@ -7,7 +7,7 @@ import { normalize, type ConfirmClose, type Settings } from "./settings";
 import { createSettingsDialog, mountSettingsPage, type SettingsDialog } from "./settingsDialog";
 import { createShortcutSheet, sheetOptions } from "./shortcutSheet";
 import { same } from "./settingsSession";
-import { applyTheme, themeKindSource, type TiiliTheme } from "./themes";
+import { showTheme, themeKindSource, type TiiliTheme } from "./themes";
 import { documentTokens, followSystemTheme, highlightColour, terminalTheme } from "./theme";
 import type { ITheme } from "@xterm/xterm";
 import { playSplash, type Splash, type SplashOptions, splashDue, splashStamp } from "./splash";
@@ -58,12 +58,12 @@ async function startSettings(owner: string): Promise<void> {
   const windows = backend.settingsWindows;
   if (!windows) throw new Error("this backend cannot open a settings window");
   const initial: Settings = normalize(await backend.loadSettings().catch(() => null));
-  let theme = initial.theme;
-  applyTheme(theme);
-  const showTheme = (next: Settings) => {
-    if (next.theme === theme) return;
-    theme = next.theme;
-    applyTheme(theme);
+  let shown = initial;
+  const applyShown = showTheme(() => shown);
+  const showLook = (next: Settings) => {
+    if (next.theme === shown.theme && next.backgroundBrightness === shown.backgroundBrightness) return;
+    shown = next;
+    applyShown();
   };
   document.body.classList.add("settings-window");
   const page = mountSettingsPage(document.body, {
@@ -71,7 +71,7 @@ async function startSettings(owner: string): Promise<void> {
     platform: currentPlatform(),
     showAppIcon: currentPlatform() === "macos",
     apply: async (next) => {
-      showTheme(next);
+      showLook(next);
       await windows.preview(owner, next);
     },
     save: (next) => backend.saveSettings(next),
@@ -139,7 +139,8 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
   const backend = await loadBackend();
   // A missing or broken settings file loads as null, which normalizes to the defaults.
   let settings: Settings = normalize(await backend.loadSettings().catch(() => null));
-  applyTheme(settings.theme);
+  // Registered before any terminal follows the OS, so a System background brightness is set before they read it.
+  const applyLook = showTheme(() => settings);
   // Heynote panes take tiili's light or dark from here (heynote/bridge.js) and follow its changes.
   const themeKinds = themeKindSource(() => settings.theme, window.matchMedia("(prefers-color-scheme: dark)"));
   (window as Window & { tiiliTheme?: TiiliTheme }).tiiliTheme = themeKinds;
@@ -212,14 +213,15 @@ async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> 
   let saved = settings;
   const apply = async (next: Settings) => {
     if (same(next, settings)) return;
-    const themeChanged = next.theme !== settings.theme;
+    const themeChanged =
+      next.theme !== settings.theme || next.backgroundBrightness !== settings.backgroundBrightness;
     const iconChanged = next.appIcon !== settings.appIcon;
     const promptChanged = next.prompt !== settings.prompt;
     settings = next;
     // Open panes follow the prompt live: while picking, on Save, on Cancel and when another window saves.
     if (promptChanged) backend.setPrompt(next.prompt).catch(applyFailed);
     if (themeChanged) {
-      applyTheme(next.theme);
+      applyLook();
       highlightShells(terminalTheme(documentTokens()));
       themeKinds.changed();
     }
