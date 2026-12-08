@@ -100,6 +100,32 @@ describe("Theme changed while hidden", () => {
   });
 });
 
+describe("Zen with one pane", () => {
+  it("One pane: Zen toggles on and off and its icon stays shown", () => {
+    const t = tabWith(1);
+    t.markFocused(0);
+    t.showZen();
+    expect(t.panes[0]?.zenButton.hidden).toBe(false);
+    t.toggleZen();
+    expect(t.zen).toBe(1);
+    t.toggleZen();
+    expect(t.zen).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  it.each<[string, number, number]>([
+    ["Last-but-one closed: closing the hidden pane keeps Zen on the Zen pane", 2, 1],
+    ["Last-but-one closed: closing the Zen pane shows the other in Zen", 1, 2],
+  ])("%s", (_name, closed, expected) => {
+    const t = tabWith(2);
+    t.setZen(1);
+    const pane = t.panes.find((p) => p.id === closed);
+    if (pane) t.remove(pane);
+    expect(t.zen).toBe(expected);
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("Pane close icon", () => {
   it.each<[string, number, boolean]>([
     ["One pane: it shows no close icon", 1, true],
