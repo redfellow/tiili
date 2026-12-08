@@ -38,7 +38,8 @@ brick: each pane is a brick, the window is the wall.
 - **Copy and paste that work.** ⌘C/⌘V on macOS; Ctrl+Shift+C/V on Windows and Linux, so Ctrl+C still interrupts.
   Right-click works too.
 - **Themes and fonts.** tiili Light and Dark, Savi, Muratti, Koski, Laasti, Solarized, Gruvbox, Nord and Dracula,
-  previewed as you pick. Any installed font, with ligatures, weights, line height and spacing.
+  previewed as you pick. A background brightness slider takes the theme's background down to pure black or up to
+  pure white. Any installed font, with ligatures, weights, line height and spacing.
 - **Zen, tabs and minimize.** Zen shows one pane alone while the rest keep running, tabs give each set of panes its
   own layout, and Minimize tucks a pane into a brick badge you can peek at. See [Working with panes](#working-with-panes).
 - **Knows which pane needs you.** A pane that rings the bell or sends a notification gets a brick on its title, and
@@ -51,10 +52,8 @@ brick: each pane is a brick, the window is the wall.
 - **Small and native.** Tauri 2 and xterm.js, around 10 MB, no Electron. It reopens where you left the window, and
   its icon follows light and dark mode. No accounts, no sync, no telemetry. tiili checks GitHub once a day for a new
   version: one anonymous request, which you can turn off in Settings.
-- **A new window on any desktop.** New Window is in the Dock menu on macOS, the taskbar jump list on Windows and
-  the launcher's right-click menu on Linux, so a window opens on the desktop you are on. Starting tiili again
-  brings its last window to the front instead of a second copy: see
-  [New Window from the Dock or taskbar](docs/packaging.md#new-window-from-the-dock-or-taskbar).
+- **A new window on any desktop.** New Window from the Dock, taskbar or launcher opens on the desktop you are on:
+  see [New Window from the Dock or taskbar](docs/packaging.md#new-window-from-the-dock-or-taskbar).
 
 ## Install
 
@@ -238,11 +237,6 @@ claude mcp add --scope user tiili -- ~/Applications/tiili.AppImage mcp
 shared. While **Share every pane with agents** is ticked, its fourth tool, `open_pane`, also starts a program in a new
 pane of the focused window, shared like the rest; with the box unticked, tiili refuses it. Its fifth, `close_pane`,
 closes a pane `open_pane` opened, while that pane is still shared, and never one you opened.
-
-To let an agent look at a pane or type into it, right-click the pane and choose **Share with Agents**; a robot shows
-beside its chip until its program ends. `tiili read PANE` prints the pane's text and `tiili send PANE -- TEXT`
-types into it, from your own panes, panes you opened and shared ones. For an agent outside tiili, such as Claude in
-the desktop app, `tiili mcp` serves the shared panes over MCP.
 
 Settings → Integrations can also give each subagent a pane of its own beside the agent that started it, showing its
 work as it happens and closing when it is done: **Claude Code subagent panes** and **Oh My Pi subagent panes**. With
