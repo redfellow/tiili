@@ -1,3 +1,10 @@
+## Releases
+
+Before cutting a release (`npm run release`), check `README.md` and the website, `site/index.html`
+(https://redfellow.github.io/tiili/), against every user-facing change since the previous tag
+(`git log --first-parent <last-tag>..origin/main`). Add what is missing and fix what is out of date in both, in a PR
+to main, and cut the release only once it is merged, so the release and its pages describe the same app.
+
 <!-- hv:begin -->
 ## Härvääjä
 

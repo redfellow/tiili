@@ -38,9 +38,11 @@ brick: each pane is a brick, the window is the wall.
 - **Copy and paste that work.** ⌘C/⌘V on macOS; Ctrl+Shift+C/V on Windows and Linux, so Ctrl+C still interrupts.
   Right-click works too.
 - **Themes and fonts.** tiili Light and Dark, Savi, Muratti, Koski, Laasti, Solarized, Gruvbox, Nord and Dracula,
-  previewed as you pick. Any installed font, with ligatures, weights, line height and spacing.
-- **Zen, tabs and minimize.** Zen shows one pane alone while the rest keep running, tabs give each set of panes its
-  own layout, and Minimize tucks a pane into a brick badge you can peek at. See [Working with panes](#working-with-panes).
+  previewed as you pick. A background brightness slider takes the theme's background down to pure black or up to
+  pure white. Any installed font, with ligatures, weights, line height and spacing. Right-click a slider's thumb in
+  Settings to put it back to its default.
+- **Zen, tabs and minimize.** Zen shows one pane alone at a readable width while the rest keep running, tabs give
+  each set of panes its own layout, and Minimize tucks a pane into a brick badge you can peek at. See [Working with panes](#working-with-panes).
 - **Knows which pane needs you.** A pane that rings the bell or sends a notification gets a brick on its title, and
   ⌘J (Ctrl+Shift+J) goes to the oldest.
 - **Asks before it closes.** Closing a pane, tab or window that still runs a build, a server or an agent asks first.
@@ -89,8 +91,9 @@ step:
 
 ## Working with panes
 
-**Zen.** Zen mode shows the focused pane alone, centred, while the others keep running out of sight. Double-click a
-pane's title row or click its Zen icon to go in and out; drag the Zen pane's side edges to set its width.
+**Zen.** Zen mode shows the focused pane alone, centred, while the others keep running out of sight. With a single
+pane it narrows that pane to the Zen width, which keeps text readable in a wide window. Double-click a pane's title
+row or click its Zen icon to go in and out; drag the Zen pane's side edges to set its width.
 
 **Minimize and restore.** A pane's Minimize icon tucks it into a brick badge in the top bar, and its program keeps
 running. Hover a badge to peek at the pane (you can type into the peek), click it to bring the pane back, or
@@ -238,11 +241,6 @@ claude mcp add --scope user tiili -- ~/Applications/tiili.AppImage mcp
 shared. While **Share every pane with agents** is ticked, its fourth tool, `open_pane`, also starts a program in a new
 pane of the focused window, shared like the rest; with the box unticked, tiili refuses it. Its fifth, `close_pane`,
 closes a pane `open_pane` opened, while that pane is still shared, and never one you opened.
-
-To let an agent look at a pane or type into it, right-click the pane and choose **Share with Agents**; a robot shows
-beside its chip until its program ends. `tiili read PANE` prints the pane's text and `tiili send PANE -- TEXT`
-types into it, from your own panes, panes you opened and shared ones. For an agent outside tiili, such as Claude in
-the desktop app, `tiili mcp` serves the shared panes over MCP.
 
 Settings → Integrations can also give each subagent a pane of its own beside the agent that started it, showing its
 work as it happens and closing when it is done: **Claude Code subagent panes** and **Oh My Pi subagent panes**. With
