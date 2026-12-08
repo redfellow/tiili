@@ -34,7 +34,7 @@ See proposal.md. Today `SessionRegistry::running` (`pty.rs`) gives each saved pa
 
 **Claude hook.** `SessionStart` is parsed before the subagent checks, ignored when it carries `agent_id`, and installed `async` so it does not delay startup. Installed users get it through `refresh_installed`.
 
-**omp profiles.** Profiles are the folders of `<config root>/profiles/` (`~/.omp`, or `PI_CONFIG_DIR`, plus omp's XDG data folder). Linked state is read from each profile's `plugins/node_modules/tiili-subagent-panes`, so startup runs omp only for a profile that lacks it, off the main thread. A failure at Save names the profile and the command to run.
+**omp profiles.** Profiles are the folders of `profiles` in omp's config folder (`~/.omp`, or `~/$PI_CONFIG_DIR`) and in its data folder `$XDG_DATA_HOME/omp` when that exists. A profile keeps its plugins in its data-folder copy when there is one, else in its config-folder one, as omp chooses; whether it is linked is read from `plugins/node_modules/tiili-subagent-panes` there. An app started from the Dock or a launcher lacks the shell's variables, so `XDG_DATA_HOME` and `PI_CONFIG_DIR` are read from the login shell with `PATH`, used to find the profiles, and set when omp runs. Startup reads them in the background only while the omp integration is installed, then runs omp only for a profile that lacks the extension. A failure at Save names the profile and the command to run.
 
 ## Risks / Trade-offs
 

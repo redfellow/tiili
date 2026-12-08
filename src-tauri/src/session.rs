@@ -216,7 +216,6 @@ pub fn nearest_existing(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Where each saved window opens, in order: its saved geometry when its rectangle is on one of `monitors`,
 /// Drops each resume command whose transcript is gone, or was never written, so its pane reopens as one without.
 pub fn drop_unresumable(window: &mut Window) {
     for tab in &mut window.state.tabs {
@@ -234,6 +233,7 @@ pub fn drop_unresumable(window: &mut Window) {
     }
 }
 
+/// Where each saved window opens, in order: its saved geometry when its rectangle is on one of `monitors`,
 /// else the default (no rectangle, so 900×600 centred, not maximised).
 pub fn plan_restore(session: &Session, monitors: &[Rect]) -> Vec<Geometry> {
     session

@@ -273,7 +273,8 @@ function tildify(path: string | null, home: string | null | undefined): string {
 
 /** One word as a shell reads it back: as it is when plain, else single-quoted. */
 function shellWord(word: string, windows: boolean): string {
-  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word;
+  // PowerShell reads `,` as an array and a leading `@` as splatting; zsh expands a leading `=` to a command's path.
+  if (/^[A-Za-z0-9_%+:./-][A-Za-z0-9_@%+=:./-]*$/.test(word)) return word;
   return windows ? `'${word.replace(/'/g, "''")}'` : `'${word.replace(/'/g, "'\\''")}'`;
 }
 

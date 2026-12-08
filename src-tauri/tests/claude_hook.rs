@@ -304,7 +304,13 @@ fn settings_file_is_created_or_left_alone_when_unreadable() {
 struct NoRunner;
 
 impl Runner for NoRunner {
-    fn run(&self, _: &Path, args: &[&str], _: &std::ffi::OsStr) -> std::io::Result<Ran> {
+    fn run(
+        &self,
+        _: &Path,
+        args: &[&str],
+        _: &std::ffi::OsStr,
+        _: &[(String, std::ffi::OsString)],
+    ) -> std::io::Result<Ran> {
         panic!("ran {args:?}");
     }
 }
@@ -319,6 +325,7 @@ fn the_integration_row_installs_and_removes_the_hooks() {
         app_data: scratch.0.join("app-data"),
         home: Some(home.clone()),
         path: Vec::new(),
+        vars: Vec::new(),
         runner: &NoRunner,
     };
     let row = |env: &Env| {

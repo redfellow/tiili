@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use tiili_lib::claude_skill;
 use tiili_lib::integrations::{
-    apply, link_new_profiles, omp_dir, omp_linked, omp_profiles, refresh_installed, search_path,
-    status, version_stamp, Change, Env, Outcome, Ran, Runner, CLAUDE_SKILL, OMP_FILES, OMP_PLUGIN,
-    OMP_SUBAGENT_PANES,
+    apply, link_new_profiles, login_shell_env, omp_dir, refresh_installed, search_path, status,
+    version_stamp, Change, Env, OmpFolders, Outcome, Ran, Runner, ShellEnv, CLAUDE_SKILL,
+    OMP_FILES, OMP_PLUGIN, OMP_SUBAGENT_PANES,
 };
 
 /// A scratch folder, removed afterwards, holding the app data folder, a home folder and `PATH` folders.
@@ -60,6 +60,7 @@ impl Scratch {
             app_data: self.app_data(),
             home: Some(self.home()),
             path,
+            vars: Vec::new(),
             runner,
         }
     }
@@ -71,10 +72,13 @@ impl Drop for Scratch {
     }
 }
 
-/// A fake `omp`: records each run (program, arguments, `PATH`) and answers with `reply`.
+/// One run of the fake `omp`: the program, its arguments, `PATH` and the variables set.
+type Run = (PathBuf, Vec<String>, OsString, Vec<(String, OsString)>);
+
+/// A fake `omp`: records each run and answers with `reply`.
 struct FakeOmp {
     reply: fn(&[&str]) -> io::Result<Ran>,
-    runs: RefCell<Vec<(PathBuf, Vec<String>, OsString)>>,
+    runs: RefCell<Vec<Run>>,
 }
 
 impl FakeOmp {
@@ -91,11 +95,18 @@ impl FakeOmp {
 }
 
 impl Runner for FakeOmp {
-    fn run(&self, program: &Path, args: &[&str], path: &OsStr) -> io::Result<Ran> {
+    fn run(
+        &self,
+        program: &Path,
+        args: &[&str],
+        path: &OsStr,
+        vars: &[(String, OsString)],
+    ) -> io::Result<Ran> {
         self.runs.borrow_mut().push((
             program.to_path_buf(),
             args.iter().map(|arg| arg.to_string()).collect(),
             path.to_os_string(),
+            vars.to_vec(),
         ));
         (self.reply)(args)
     }
@@ -277,7 +288,7 @@ fn turn_on_links_the_extension_and_turn_off_uninstalls_it() {
     }
     let runs = runner.runs.borrow().clone();
     assert_eq!(runs.len(), 1);
-    let (program, args, _) = &runs[0];
+    let (program, args, _, _) = &runs[0];
     assert_eq!(program.parent(), Some(bin.as_path()));
     assert_eq!(args, &["plugin", "link", &dir.to_string_lossy()]);
     assert!(row(&status(&env), OMP_SUBAGENT_PANES).installed);
@@ -318,10 +329,11 @@ fn every_omp_profile_gets_the_extension() {
     for name in ["work", "z-old", "Not_A_Profile"] {
         fs::create_dir_all(profile_dir(&home, Some(name))).unwrap();
     }
-    assert_eq!(omp_profiles(&home), ["work", "z-old"]);
     let bin = scratch.bin("bin", &["omp"]);
     let runner = FakeOmp::new(omp_ok);
     let env = scratch.env(vec![bin.clone()], &runner);
+    let folders = OmpFolders::of(&env).unwrap();
+    assert_eq!(folders.profiles(), ["work", "z-old"]);
     let dir = omp_dir(&scratch.app_data()).to_string_lossy().into_owned();
 
     let outcomes = apply(&env, &[on(OMP_SUBAGENT_PANES, true)]);
@@ -339,7 +351,7 @@ fn every_omp_profile_gets_the_extension() {
     mark_linked(&home, None);
     mark_linked(&home, Some("work"));
     fs::create_dir_all(profile_dir(&home, Some("new"))).unwrap();
-    assert!(omp_linked(&home, Some("work")) && !omp_linked(&home, Some("new")));
+    assert!(folders.linked(Some("work")) && !folders.linked(Some("new")));
     runner.runs.borrow_mut().clear();
     assert_eq!(
         link_new_profiles(&env),
@@ -373,6 +385,46 @@ fn every_omp_profile_gets_the_extension() {
         "nothing to link once it is off"
     );
     assert!(runner.args().is_empty());
+}
+
+/// omp keeps a profile's plugins in `$XDG_DATA_HOME/omp/profiles/<name>` when that folder exists: such profiles are
+/// found and their links read there, and omp runs with the variable the shell set.
+#[test]
+fn omp_profiles_in_the_xdg_data_folder_count() {
+    let scratch = Scratch::new("omp-xdg");
+    let home = scratch.home();
+    let data = scratch.0.join("data");
+    fs::create_dir_all(profile_dir(&home, Some("work"))).unwrap();
+    fs::create_dir_all(
+        data.join("omp/profiles/xdg-only/plugins/node_modules")
+            .join(OMP_PLUGIN),
+    )
+    .unwrap();
+    fs::create_dir_all(data.join("omp/profiles/work")).unwrap();
+    let bin = scratch.bin("bin", &["omp"]);
+    let runner = FakeOmp::new(omp_ok);
+    let mut env = scratch.env(vec![bin], &runner);
+    env.vars = vec![("XDG_DATA_HOME".to_string(), data.clone().into_os_string())];
+    let folders = OmpFolders::of(&env).unwrap();
+    assert_eq!(folders.profiles(), ["work", "xdg-only"]);
+    assert!(folders.linked(Some("xdg-only")));
+    assert!(
+        !folders.linked(Some("work")),
+        "work keeps its plugins in the data folder"
+    );
+    mark_linked(&home, Some("work"));
+    assert!(
+        !folders.linked(Some("work")),
+        "a link left in ~/.omp is not where omp looks"
+    );
+
+    let dir = omp_dir(&scratch.app_data()).to_string_lossy().into_owned();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(Path::new(&dir).join("package.json"), "{}").unwrap();
+    assert_eq!(link_new_profiles(&env), Ok(vec!["work".to_string()]));
+    let runs = runner.runs.borrow();
+    assert_eq!(runs[0].1, ["--profile", "work", "plugin", "link", &dir]);
+    assert_eq!(runs[0].3, env.vars, "omp sees the shell's XDG_DATA_HOME");
 }
 
 /// Linking fails in one profile: the others are still linked, and the error names the profile.
@@ -542,7 +594,7 @@ fn a_tool_only_on_the_login_shell_path_is_found_and_run() {
 
     assert!(apply(&env, &[on(OMP_SUBAGENT_PANES, true)])[0].ok);
     let runs = runner.runs.borrow();
-    let (program, _, run_path) = runs.last().unwrap();
+    let (program, _, run_path, _) = runs.last().unwrap();
     assert_eq!(program.parent(), Some(login.as_path()));
     assert_eq!(
         std::env::split_paths(run_path).collect::<Vec<_>>(),
@@ -684,4 +736,31 @@ fn a_new_version_refreshes_only_installed_integrations() {
             "{name}"
         );
     }
+}
+
+/// The login shell's XDG_DATA_HOME and PI_CONFIG_DIR are read with its PATH; an empty one counts as unset.
+#[cfg(unix)]
+#[test]
+fn login_shell_env_reads_omps_variables() {
+    use std::time::Duration;
+    let scratch = Scratch::new("login-env");
+    let shell = scratch.0.join("sh");
+    fs::write(
+        &shell,
+        "#!/bin/sh\nexport XDG_DATA_HOME=/x/data PI_CONFIG_DIR=\nexec /bin/sh \"$@\"\n",
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let got = login_shell_env(&shell, false, Duration::from_secs(5)).unwrap();
+    assert!(got.path.is_some());
+    assert_eq!(
+        got,
+        ShellEnv {
+            path: got.path.clone(),
+            vars: vec![("XDG_DATA_HOME".to_string(), OsString::from("/x/data"))],
+        }
+    );
 }

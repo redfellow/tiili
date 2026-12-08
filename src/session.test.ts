@@ -192,6 +192,11 @@ describe("restorePlan", () => {
     expect(windows?.panes[0].history).toBe("omp --restore '/Users/me/s p/it''s.jsonl'");
   });
 
+  it("words a shell would not read back as they are are quoted: a comma, a leading @ or =", () => {
+    const plan = restorePlan(restored([terminal(1, { resume: { argv: ["omp", "a,b", "@id", "=x", "k=v", "a@b"] } })]), true, true);
+    expect(plan?.panes[0].history).toBe("omp 'a,b' '@id' '=x' k=v a@b");
+  });
+
   it("Claude Code: a plain resume command is offered as it is, also with no command line", () => {
     const plan = restorePlan(restored([terminal(1, { program: "claude", resume: { argv: ["claude", "--resume", "ab-12"] } })]), true);
     expect(plan?.panes[0].history).toBe("claude --resume ab-12");
