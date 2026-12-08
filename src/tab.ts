@@ -219,8 +219,8 @@ export class Tab {
     const wasFocused = index === this.focused;
     this.panes.splice(index, 1);
     this.layout = removePane(this.measured(), pane.id);
-    // With one pane left Zen ends; when the Zen pane goes, the pane that takes the focus is shown alone.
-    if (this.panes.length <= 1) this.setZen(undefined);
+    // When the Zen pane goes, the pane that takes the focus is shown alone, even when it is the last one.
+    if (this.panes.length === 0) this.setZen(undefined);
     else if (this.zen === pane.id) {
       const next = wasFocused ? Math.min(index, this.panes.length - 1) : this.focused - (index < this.focused ? 1 : 0);
       this.setZen(this.panes[Math.max(0, next)]?.id);
@@ -300,11 +300,11 @@ export class Tab {
 
   /**
    * Sets which pane Zen shows, or none, without laying the panes out again. Panes that hide hold their terminal's
-   * size, so their shells keep the grid size; panes that show again refit and redraw once. Ignored for a missing pane
-   * and while one pane is open.
+   * size, so their shells keep the grid size; panes that show again refit and redraw once. Ignored for a missing pane.
+   * With one pane Zen still applies: it narrows that pane to the Zen width.
    */
   setZen(id: PaneId | undefined): void {
-    const next = id !== undefined && this.panes.length > 1 && this.byId(id) ? id : undefined;
+    const next = id !== undefined && this.byId(id) ? id : undefined;
     if (next === this.zen) return;
     const wasHidden = new Set(this.panes.filter((pane) => this.hiddenByZen(pane)));
     this.zen = next;
@@ -319,12 +319,12 @@ export class Tab {
   }
 
   /**
-   * Toggles Zen for the focused pane: it shows alone in the centre, or the grid shows again. With one pane Zen does
-   * not apply.
+   * Toggles Zen for the focused pane: it shows alone in the centre, or the grid shows again. With one pane it narrows
+   * that pane to the Zen width, centred.
    */
   toggleZen(): void {
     const pane = this.current();
-    if (!pane || (this.zen === undefined && this.panes.length <= 1)) return;
+    if (!pane) return;
     this.setZen(this.zen === undefined ? pane.id : undefined);
     this.render();
   }
@@ -347,7 +347,7 @@ export class Tab {
   }
 
   /**
-   * Shows the Minimize, Zen and close icons: all hidden with one pane; the Zen icon lit on the Zen pane, with a dot there
+   * Shows the Minimize, Zen and close icons: Minimize and close hidden with one pane, Zen always; the Zen icon lit on the Zen pane, with a dot there
    * while a hidden pane of this tab needs the user.
    */
   showZen(): void {
@@ -358,7 +358,6 @@ export class Tab {
     for (const pane of this.panes) {
       const on = pane.id === this.zen;
       pane.minimizeButton.hidden = single;
-      pane.zenButton.hidden = single;
       pane.closeButton.hidden = single;
       pane.zenButton.toggleAttribute("data-on", on);
       pane.zenButton.toggleAttribute("data-marked", on && marked);

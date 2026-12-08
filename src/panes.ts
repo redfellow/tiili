@@ -970,7 +970,7 @@ export class Panes {
   /**
    * The right-click menu's items after Copy, Paste and Select All, each with its shortcut: Find…; New Pane, New Tab,
    * Move to Tab ▸ (the window's other tabs and, when the tab has more than one pane, New Tab), Move to New Window and
-   * Move to Window ▸ (when other windows are open); Zen Mode and Minimize Pane when the tab has more than one pane;
+   * Move to Window ▸ (when other windows are open); Zen Mode, and Minimize Pane when the tab has more than one pane;
    * Settings… and Keyboard Shortcuts…; then Close Pane.
    */
   private async menuItems(): Promise<MenuItem[]> {
@@ -1018,13 +1018,12 @@ export class Panes {
         });
       }
     }
-    if (pane && this.tab.panes.length > 1) {
+    if (pane) {
       const zen = this.tab.zen === pane.id ? "Leave Zen Mode" : "Zen Mode";
-      items.push(
-        { separator: true },
-        this.menuItem(zen, "zen", () => this.toggleZen()),
-        this.menuItem("Minimize Pane", "minimize:pane", () => this.minimizeCurrent()),
-      );
+      items.push({ separator: true }, this.menuItem(zen, "zen", () => this.toggleZen()));
+      if (this.tab.panes.length > 1) {
+        items.push(this.menuItem("Minimize Pane", "minimize:pane", () => this.minimizeCurrent()));
+      }
     }
     items.push(
       { separator: true },
@@ -2020,7 +2019,7 @@ export class Panes {
 
   /**
    * Toggles Zen for the shown tab's focused pane: it shows alone in the centre, or the grid shows again. With one pane
-   * Zen does not apply. The pane keeps the keyboard.
+   * Zen narrows it to the Zen width. The pane keeps the keyboard.
    */
   toggleZen(): void {
     const pane = this.current();

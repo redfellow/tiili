@@ -28,7 +28,7 @@ The same key SHALL close the sheet, as SHALL Escape and its Close button; closin
 - **THEN** the sheet lists Ctrl+Shift+V or Ctrl+V for Paste, and Ctrl+Shift+C or Ctrl+C for Copy with a note that Ctrl+C copies only while text is selected
 
 ### Requirement: Pane right-click menu
-Right-clicking a terminal pane SHALL show, after any link items: Copy, Paste and Select All; Find…; New Pane, New Tab, Move to Tab ▸, Move to New Window and Move to Window ▸ (as pane-tiling says); Zen Mode and Minimize Pane when the tab has more than one pane; Settings… and Keyboard Shortcuts…; then Close Pane, the groups set off by separators. Each item with a shortcut SHALL show the platform's keys for it.
+Right-clicking a terminal pane SHALL show, after any link items: Copy, Paste and Select All; Find…; New Pane, New Tab, Move to Tab ▸, Move to New Window and Move to Window ▸ (as pane-tiling says); Zen Mode, and Minimize Pane when the tab has more than one pane; Settings… and Keyboard Shortcuts…; then Close Pane, the groups set off by separators. Each item with a shortcut SHALL show the platform's keys for it.
 
 #### Scenario: Shortcut hints
 - **WHEN** the user right-clicks a pane on Windows
