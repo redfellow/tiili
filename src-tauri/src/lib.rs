@@ -266,7 +266,7 @@ fn pty_spawn(
     path: Option<String>,
     history: Option<String>,
     shell: Option<String>,
-    on_output: Channel<Vec<u8>>,
+    on_output: Channel<String>,
 ) -> Result<SessionId, String> {
     let command = command
         .filter(|argv| !argv.is_empty())
@@ -279,9 +279,9 @@ fn pty_spawn(
     let (command_app, command_label) = (app.clone(), label.clone());
     let output_app = app.clone();
     let exit_label = label.clone();
-    let sink = SessionSinks::create(sink::in_pieces(move |piece| {
-        let _ = on_output.send(piece.to_vec());
-    }));
+    let sink = SessionSinks::create(sink::batched(sink::in_pieces(move |piece| {
+        let _ = on_output.send(piece);
+    })));
     let output_sink = std::sync::Arc::clone(&sink);
     let gate = FlowGate::new();
     let output_gate = std::sync::Arc::clone(&gate);
@@ -329,6 +329,8 @@ fn pty_spawn(
                 let _ = command_app.emit_to(to.as_str(), PANE_COMMAND_EVENT, event);
             })),
             Box::new(move |id, code| {
+                // The shell's last output, if still held back, reaches its pane before the exit does.
+                app.state::<SessionSinks>().flush(id);
                 let to = owner_of(&app, id, &exit_label);
                 exit_flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 session_exited(&app, id);
@@ -382,16 +384,16 @@ fn pty_attach(
     window: WebviewWindow,
     sinks: State<'_, SessionSinks>,
     id: SessionId,
-    on_output: Channel<Vec<u8>>,
+    on_output: Channel<String>,
 ) -> Result<(), String> {
     let label = window.label().to_string();
     app.state::<WindowSessions>().reassign(id, &label);
     sinks.attach(
         id,
         // What was buffered during the move comes in one write, often far over one message's worth.
-        sink::in_pieces(move |piece| {
-            let _ = on_output.send(piece.to_vec());
-        }),
+        sink::batched(sink::in_pieces(move |piece| {
+            let _ = on_output.send(piece);
+        })),
     )?;
     let (cwd, command) = app.state::<SessionReports>().latest(id);
     if let Some(event) = cwd {
@@ -475,27 +477,44 @@ fn window_destroyed(app: &AppHandle, label: &str) {
     refresh_move_menu(app);
 }
 
-/// The Shell menu's Move to Window ▸ submenu, kept to be rebuilt when windows or their names change.
+/// The Shell menu's Move to Window ▸ submenu, kept to be rebuilt when windows or their names change, and the items
+/// (window label, text) it was last built with.
 #[derive(Default)]
-struct MoveMenu(Mutex<Option<tauri::menu::Submenu<tauri::Wry>>>);
+struct MoveMenu(
+    Mutex<Option<tauri::menu::Submenu<tauri::Wry>>>,
+    Mutex<Option<Vec<(String, String)>>>,
+);
 
 /// Rebuilds the Shell menu's Move to Window ▸ submenu: the windows other than the focused one, named by their
 /// focused pane, disabled when there are none. Does nothing where there is no such menu.
 pub(crate) fn refresh_move_menu(app: &AppHandle) {
-    let Some(menu) = app
-        .try_state::<MoveMenu>()
-        .and_then(|m| m.0.lock().ok().and_then(|m| m.clone()))
-    else {
+    let Some(kept) = app.try_state::<MoveMenu>() else {
+        return;
+    };
+    let Some(menu) = kept.0.lock().ok().and_then(|m| m.clone()) else {
         return;
     };
     let focused = windows::focused_label(app).unwrap_or_default();
     let others = app.state::<windows::WindowNames>().others(&focused);
+    let items: Vec<(String, String)> = others
+        .iter()
+        .zip(windows::numbered_names(&others))
+        .map(|(entry, text)| (entry.label.clone(), text))
+        .collect();
+    // Unchanged items, as when only the focused window (which the submenu leaves out) was renamed: nothing to rebuild.
+    {
+        let mut shown = kept.1.lock().unwrap_or_else(|e| e.into_inner());
+        if shown.as_ref() == Some(&items) {
+            return;
+        }
+        *shown = Some(items.clone());
+    }
     let _ = (|| -> tauri::Result<()> {
         for item in menu.items()? {
             menu.remove(&item)?;
         }
-        for (entry, text) in others.iter().zip(windows::numbered_names(&others)) {
-            let id = format!("{MOVE_TO_WINDOW_ID}{}", entry.label);
+        for (label, text) in items.iter() {
+            let id = format!("{MOVE_TO_WINDOW_ID}{label}");
             menu.append(&tauri::menu::MenuItem::with_id(
                 app,
                 id,
@@ -504,7 +523,7 @@ pub(crate) fn refresh_move_menu(app: &AppHandle) {
                 None::<&str>,
             )?)?;
         }
-        menu.set_enabled(!others.is_empty())
+        menu.set_enabled(!items.is_empty())
     })();
 }
 
@@ -573,6 +592,10 @@ fn macos_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         .build()?;
     if let Ok(mut kept) = app.state::<MoveMenu>().0.lock() {
         *kept = Some(move_menu.clone());
+    }
+    // A new, empty submenu: the next refresh fills it whatever was shown before.
+    if let Ok(mut shown) = app.state::<MoveMenu>().1.lock() {
+        *shown = None;
     }
     let move_pane_menu = SubmenuBuilder::new(app, "Move Pane")
         .item(

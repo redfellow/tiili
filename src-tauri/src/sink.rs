@@ -4,26 +4,199 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::pty::SessionId;
 
-/// Receives a session's output, chunk by chunk.
+/// Receives a session's output, chunk by chunk. An empty chunk asks a target that holds output back
+/// ([`batched`]) to hand it on now.
 pub type SinkTarget = Box<dyn FnMut(&[u8]) + Send>;
 
 /// The most output bytes one channel message carries. Tauri (2.12) evaluates a channel message whose JSON is under
 /// 8192 characters straight into the webview; a larger one is parked and fetched over the `ipc://` protocol, and when
 /// that fetch fails (seen on WebKitGTK as a restored window starts) the message is lost. The channel delivers in
-/// order, so it then holds back everything after the lost message and the pane shows no more output. A byte is at
-/// most four characters of JSON (`255,`), so this many stay under the limit with room for the brackets.
-pub const OUTPUT_PIECE: usize = 2000;
+/// order, so it then holds back everything after the lost message and the pane shows no more output. A piece goes as
+/// base64 ([`base64`]), four characters for every three bytes, so this many stay under the limit with the quotes:
+/// 8000 characters. (As a JSON array of numbers, up to four characters a byte, only 2000 did.)
+pub const OUTPUT_PIECE: usize = 6000;
 
-/// A target handing `send` the output in pieces of at most [`OUTPUT_PIECE`] bytes, in order.
-pub fn in_pieces(mut send: impl FnMut(&[u8]) + Send + 'static) -> SinkTarget {
+/// A target handing `send` the output in pieces of at most [`OUTPUT_PIECE`] bytes, each as base64, in order.
+pub fn in_pieces(mut send: impl FnMut(String) + Send + 'static) -> SinkTarget {
     Box::new(move |data| {
         for piece in data.chunks(OUTPUT_PIECE) {
-            send(piece);
+            send(base64(piece));
         }
     })
+}
+
+/// `data` in standard base64, with padding.
+pub fn base64(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for group in data.chunks(3) {
+        let b = [
+            group[0],
+            *group.get(1).unwrap_or(&0),
+            *group.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i <= group.len() {
+                ALPHABET[(n >> shift & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// How often at most a [`batched`] target hands output on while it keeps coming: about a display frame, since the
+/// terminal draws no more often than that anyway.
+pub const OUTPUT_FRAME: Duration = Duration::from_millis(16);
+
+/// Held-back output this large is handed on at once rather than at the end of the frame.
+const BATCH_MAX: usize = 64 * 1024;
+
+/// A target handing output on to `target` at most about once every [`OUTPUT_FRAME`]. Output after a quiet frame goes
+/// at once, so typing echoes without delay; output that follows within the frame is held and goes, gathered, when it
+/// ends. Each channel message costs the webview a script to run and the terminal a write, whatever its size, so a
+/// program that writes in many small pieces (an agent streaming, a spinner, a progress bar) costs far less this way.
+/// An empty chunk, and dropping the target, hand on whatever is held at once.
+pub fn batched(target: SinkTarget) -> SinkTarget {
+    batched_every(target, OUTPUT_FRAME)
+}
+
+/// [`batched`] with a frame of `frame`.
+pub fn batched_every(target: SinkTarget, frame: Duration) -> SinkTarget {
+    let batcher = Arc::new(Batcher {
+        batch: Mutex::new(Batch {
+            target,
+            pending: Vec::new(),
+            sent: None,
+            direct: false,
+            closed: false,
+        }),
+        wake: Condvar::new(),
+        frame,
+    });
+    let flusher = Arc::clone(&batcher);
+    let spawned = std::thread::Builder::new()
+        .name("pty-output".into())
+        .spawn(move || flusher.run());
+    if spawned.is_err() {
+        // Without a thread to hand on what is held, nothing is held.
+        if let Ok(mut batch) = batcher.batch.lock() {
+            batch.direct = true;
+        }
+    }
+    let handle = BatchHandle(batcher);
+    Box::new(move |data| handle.write(data))
+}
+
+struct Batch {
+    target: SinkTarget,
+    pending: Vec<u8>,
+    /// When output was last handed on.
+    sent: Option<Instant>,
+    /// Hand everything on at once: there is no thread to do it later.
+    direct: bool,
+    /// The target has been dropped; the thread ends.
+    closed: bool,
+}
+
+impl Batch {
+    fn flush(&mut self, now: Instant) {
+        if !self.pending.is_empty() {
+            let data = std::mem::take(&mut self.pending);
+            (self.target)(&data);
+            self.sent = Some(now);
+        }
+    }
+}
+
+struct Batcher {
+    batch: Mutex<Batch>,
+    wake: Condvar,
+    frame: Duration,
+}
+
+impl Batcher {
+    /// Hands on held output at the end of each frame, until the target is dropped. The target is called under the
+    /// lock, so output handed on here and by [`write`](Self::write) stays in order.
+    fn run(&self) {
+        let Ok(mut batch) = self.batch.lock() else {
+            return;
+        };
+        loop {
+            if batch.closed {
+                return;
+            }
+            if batch.pending.is_empty() {
+                batch = match self.wake.wait(batch) {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+                continue;
+            }
+            let now = Instant::now();
+            let due = batch.sent.map_or(now, |at| at + self.frame);
+            if now < due {
+                batch = match self.wake.wait_timeout(batch, due - now) {
+                    Ok((guard, _)) => guard,
+                    Err(_) => return,
+                };
+                continue;
+            }
+            batch.flush(now);
+        }
+    }
+
+    fn write(&self, data: &[u8]) {
+        let Ok(mut batch) = self.batch.lock() else {
+            return;
+        };
+        let now = Instant::now();
+        if data.is_empty() {
+            batch.flush(now);
+            return;
+        }
+        let quiet = batch.pending.is_empty()
+            && batch
+                .sent
+                .is_none_or(|at| now.duration_since(at) >= self.frame);
+        if batch.direct || quiet {
+            (batch.target)(data);
+            batch.sent = Some(now);
+            return;
+        }
+        let was_empty = batch.pending.is_empty();
+        batch.pending.extend_from_slice(data);
+        if batch.pending.len() >= BATCH_MAX {
+            batch.flush(now);
+        } else if was_empty {
+            self.wake.notify_one();
+        }
+    }
+}
+
+/// The writing end of a [`batched`] target; dropping it hands on what is held and ends the thread.
+struct BatchHandle(Arc<Batcher>);
+
+impl BatchHandle {
+    fn write(&self, data: &[u8]) {
+        self.0.write(data);
+    }
+}
+
+impl Drop for BatchHandle {
+    fn drop(&mut self) {
+        if let Ok(mut batch) = self.0.batch.lock() {
+            batch.flush(Instant::now());
+            batch.closed = true;
+        }
+        self.0.wake.notify_one();
+    }
 }
 
 /// A session's output sink: streams to its target, or buffers between [`detach`](Self::detach) and
@@ -50,7 +223,15 @@ impl OutputSink {
         }
     }
 
-    /// Drops the target; output is buffered from now until the next [`attach`](Self::attach).
+    /// Hands on at once whatever the target holds back (see [`batched`]).
+    pub fn flush(&mut self) {
+        if let Some(target) = self.target.as_mut() {
+            target(&[]);
+        }
+    }
+
+    /// Drops the target, which first hands on what it holds back; output is buffered from now until the next
+    /// [`attach`](Self::attach).
     pub fn detach(&mut self) {
         self.target = None;
     }
@@ -100,6 +281,11 @@ impl SessionSinks {
         let mut sink = sink.lock().map_err(|e| e.to_string())?;
         f(&mut sink);
         Ok(())
+    }
+
+    /// Session `id`'s held-back output goes to its target now; nothing happens for an unknown session.
+    pub fn flush(&self, id: SessionId) {
+        let _ = self.with(id, OutputSink::flush);
     }
 
     /// Session `id`'s output is buffered from now on.
@@ -214,21 +400,134 @@ mod tests {
         Box::new(move |data| log.lock().unwrap().extend_from_slice(data))
     }
 
+    /// `text` decoded from standard base64.
+    fn unbase64(text: &str) -> Vec<u8> {
+        const ALPHABET: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let digits: Vec<u32> = text
+            .bytes()
+            .filter(|&b| b != b'=')
+            .map(|b| ALPHABET.iter().position(|&a| a == b).unwrap() as u32)
+            .collect();
+        let mut out = Vec::new();
+        for group in digits.chunks(4) {
+            let n = group
+                .iter()
+                .enumerate()
+                .fold(0, |n, (i, d)| n | d << (18 - 6 * i));
+            out.extend(n.to_be_bytes()[1..group.len()].iter());
+        }
+        out
+    }
+
+    #[test]
+    fn base64_matches_the_standard_alphabet_and_padding() {
+        let cases: [(&[u8], &str); 6] = [
+            (b"", ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foobar", "Zm9vYmFy"),
+            (&[0xfb, 0xff, 0xbf], "+/+/"),
+        ];
+        for (data, expected) in cases {
+            assert_eq!(base64(data), expected);
+            assert_eq!(unbase64(expected), data);
+        }
+    }
+
     #[test]
     fn output_goes_in_order_in_pieces_each_under_the_direct_message_limit() {
-        // Every byte 255: the longest JSON a piece can be.
-        let data = vec![255u8; OUTPUT_PIECE * 3 + 7];
-        let pieces = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let data: Vec<u8> = (0..OUTPUT_PIECE * 3 + 7).map(|i| (i * 7) as u8).collect();
+        let pieces = Arc::new(Mutex::new(Vec::<String>::new()));
         let log = Arc::clone(&pieces);
-        let mut target = in_pieces(move |piece| log.lock().unwrap().push(piece.to_vec()));
+        let mut target = in_pieces(move |piece| log.lock().unwrap().push(piece));
         target(&data);
         target(&[]);
         let pieces = pieces.lock().unwrap();
-        let sizes: Vec<usize> = pieces.iter().map(Vec::len).collect();
+        let sizes: Vec<usize> = pieces.iter().map(|p| unbase64(p).len()).collect();
         assert_eq!(sizes, [OUTPUT_PIECE, OUTPUT_PIECE, OUTPUT_PIECE, 7]);
-        assert_eq!(pieces.concat(), data);
+        assert_eq!(
+            pieces.iter().flat_map(|p| unbase64(p)).collect::<Vec<u8>>(),
+            data
+        );
         let json = serde_json::to_string(&pieces[0]).unwrap();
         assert!(json.len() < 8192, "{} characters", json.len());
+    }
+
+    /// A target recording each chunk it receives, as text.
+    fn chunks(log: &Arc<Mutex<Vec<String>>>) -> SinkTarget {
+        let log = Arc::clone(log);
+        Box::new(move |data| {
+            log.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(data).into_owned())
+        })
+    }
+
+    #[test]
+    fn batched_output_after_a_quiet_frame_goes_at_once_and_what_follows_is_gathered() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        // A frame far longer than the test, so only writes, flushes and the drop hand anything on.
+        let mut target = batched_every(chunks(&seen), Duration::from_secs(600));
+        target(b"a");
+        assert_eq!(*seen.lock().unwrap(), ["a"], "typing echoes at once");
+        target(b"b");
+        target(b"c");
+        assert_eq!(*seen.lock().unwrap(), ["a"], "held within the frame");
+        target(&[]);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["a", "bc"],
+            "an empty chunk hands it on, gathered"
+        );
+        target(b"d");
+        drop(target);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["a", "bc", "d"],
+            "dropping hands on what is held"
+        );
+    }
+
+    #[test]
+    fn batched_output_held_in_a_frame_goes_when_the_frame_ends() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut target = batched_every(chunks(&seen), Duration::from_millis(20));
+        target(b"a");
+        target(b"b");
+        target(b"c");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while seen.lock().unwrap().len() < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(*seen.lock().unwrap(), ["a", "bc"]);
+    }
+
+    #[test]
+    fn batched_output_past_the_limit_goes_at_once() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut target = batched_every(chunks(&seen), Duration::from_secs(600));
+        target(b"a");
+        target(&vec![b'x'; BATCH_MAX]);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_sink_flushes_its_batched_target_and_detaching_hands_on_what_it_held() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut sink = OutputSink::new(batched_every(chunks(&seen), Duration::from_secs(600)));
+        sink.write(b"a");
+        sink.write(b"b");
+        sink.flush();
+        sink.write(b"c");
+        sink.detach();
+        sink.write(b"d");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["a", "b", "c"],
+            "nothing held is lost when the pane moves"
+        );
     }
 
     enum Step {

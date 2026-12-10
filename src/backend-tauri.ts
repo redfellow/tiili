@@ -6,6 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { message } from "@tauri-apps/plugin-dialog";
 import type { AttentionMark } from "./attention";
+import { fromBase64 } from "./base64";
 import type { Backend, BusyEverywhere, MenuItem, MovePayload, ResumeCommand, RunningCommand, SessionId, UnsavedChoice } from "./backend";
 import { noteListeners, type NotesChanged } from "./heynoteStore";
 import type { IntegrationOutcome, IntegrationStatus } from "./integrations";
@@ -59,8 +60,8 @@ export function tauriBackend(): Backend {
   return {
     nativeMenus: currentPlatform() === "macos",
     spawn: (rows, cols, cwd, prompt, onOutput, launch, history, shell) => {
-      const output = new Channel<number[]>();
-      output.onmessage = (bytes) => onOutput(new Uint8Array(bytes));
+      const output = new Channel<string>();
+      output.onmessage = (piece) => onOutput(fromBase64(piece));
       return invoke<number>("pty_spawn", {
         rows,
         cols,
@@ -130,8 +131,8 @@ export function tauriBackend(): Backend {
     moves: {
       detach: (id) => invoke("pty_detach", { id }),
       attach: (id, onOutput) => {
-        const output = new Channel<number[]>();
-        output.onmessage = (bytes) => onOutput(new Uint8Array(bytes));
+        const output = new Channel<string>();
+        output.onmessage = (piece) => onOutput(fromBase64(piece));
         return invoke("pty_attach", { id, onOutput: output });
       },
       list: () => invoke("window_list"),
