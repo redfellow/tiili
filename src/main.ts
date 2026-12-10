@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { loadBackend, selectBackend, type Backend } from "./backend";
 import { currentPlatform } from "./keymap";
 import { Panes } from "./panes";
+import { followQuiet } from "./quiet";
 import { normalize, type ConfirmClose, type Settings } from "./settings";
 import { createSettingsDialog, mountSettingsPage, type SettingsDialog } from "./settingsDialog";
 import { createShortcutSheet, sheetOptions } from "./shortcutSheet";
@@ -137,6 +138,7 @@ function clearSplash(): void {
 
 async function start(root: HTMLElement, bar: HTMLElement | null): Promise<void> {
   const backend = await loadBackend();
+  followQuiet(backend).catch(() => undefined);
   // A missing or broken settings file loads as null, which normalizes to the defaults.
   let settings: Settings = normalize(await backend.loadSettings().catch(() => null));
   // Registered before any terminal follows the OS, so a System background brightness is set before they read it.

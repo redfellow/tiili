@@ -126,6 +126,7 @@ export function tauriBackend(): Backend {
       },
     },
     setTitle: (title) => getCurrentWindow().setTitle(title),
+    reportVisibility: (hidden) => invoke("window_visibility", { hidden }),
     closeWindow: () => getCurrentWindow().close(),
     newWindow: (cwd) => invoke("window_new", { cwd }),
     moves: {

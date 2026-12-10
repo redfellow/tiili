@@ -23,6 +23,7 @@ pub mod links;
 pub mod mcp;
 pub mod notes;
 pub mod pty;
+pub mod quiet;
 pub mod repo;
 pub mod resume;
 pub mod session;
@@ -407,10 +408,12 @@ fn pty_attach(
 
 #[tauri::command]
 fn pty_write(
+    app: AppHandle,
     sessions: State<'_, SessionRegistry>,
     id: SessionId,
     data: String,
 ) -> Result<(), String> {
+    quiet::input(&app);
     sessions.write(id, data.as_bytes()).map_err(text)
 }
 
@@ -845,6 +848,7 @@ pub fn run() {
         .manage(FlowGates::default())
         .manage(SessionReports::default())
         .manage(MoveMenu::default())
+        .manage(quiet::WindowVisibility::default())
         .manage(attention::Attention::default())
         .manage(control_app::PendingOpens::default())
         .manage(control_app::PendingReads::default())
@@ -858,6 +862,7 @@ pub fn run() {
             tauri::WindowEvent::ThemeChanged(_) => app_icon::apply(window.app_handle()),
             tauri::WindowEvent::Focused(true) => {
                 window.state::<windows::LastFocused>().set(window.label());
+                quiet::focused(window.app_handle(), window.label());
                 refresh_move_menu(window.app_handle());
                 attention::focus_changed(window.app_handle(), true);
             }
@@ -881,12 +886,16 @@ pub fn run() {
                     .state::<close_guard::CloseGuard>()
                     .forget(window.label());
                 session_app::window_destroyed(window.app_handle(), window.label());
+                window
+                    .state::<quiet::WindowVisibility>()
+                    .forget(window.label());
                 window_destroyed(window.app_handle(), window.label());
             }
             _ => {}
         })
         .setup(|app| {
             app_icon::apply(app.handle());
+            quiet::start(app.handle());
             control_app::start(app.handle());
             integrations::refresh_at_startup(app.handle());
             {
@@ -953,6 +962,7 @@ pub fn run() {
             pty_detach,
             pty_attach,
             pty_write,
+            quiet::window_visibility,
             pty_resize,
             pty_close,
             pty_ack,
