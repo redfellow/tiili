@@ -54,12 +54,19 @@ struct Mark {
 /// What marking a session did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marked {
-    /// The session was not marked before.
-    New,
+    /// The session was not marked before; it may already have a message.
+    New { has_message: bool },
     /// The session was marked and has now gained a message.
     Updated,
     /// Nothing changed.
     Unchanged,
+}
+
+impl Marked {
+    /// The first message since this mark was added; a bare bell can mark the pane without one.
+    fn first_message(self) -> bool {
+        matches!(self, Self::Updated | Self::New { has_message: true })
+    }
 }
 
 /// A desktop notification to send.
@@ -104,6 +111,7 @@ impl Registry {
         }
         let seq = self.next_seq;
         self.next_seq += 1;
+        let has_message = message.is_some();
         self.marks.insert(
             id,
             Mark {
@@ -114,7 +122,7 @@ impl Registry {
                 notified: false,
             },
         );
-        Marked::New
+        Marked::New { has_message }
     }
 
     /// Clears session `id`'s mark; true when it had one.
@@ -507,21 +515,22 @@ pub fn focus_changed(app: &AppHandle, focused: bool) {
     });
 }
 
-/// Marks session `id` as needing the user, with `message` when the shell sent one and its pane's chip text `title`.
+/// Marks session `id` as needing the user. Returns whether this was its first message since the mark was added.
 #[tauri::command]
-pub fn attention_mark(app: AppHandle, id: SessionId, message: Option<String>, title: String) {
+pub fn attention_mark(app: AppHandle, id: SessionId, message: Option<String>, title: String) -> bool {
     let marked = app
         .state::<Attention>()
         .with(|registry| registry.mark(id, message, title))
         .unwrap_or(Marked::Unchanged);
     if marked == Marked::Unchanged {
-        return;
+        return false;
     }
     changed(&app);
-    if marked == Marked::New {
+    if matches!(marked, Marked::New { .. }) {
         show_os(&app, Some(id));
     }
     batch_notification(&app);
+    marked.first_message()
 }
 
 /// Clears session `id`'s mark, if it has one.
@@ -605,9 +614,9 @@ mod tests {
     #[test]
     fn attention_marks_are_kept_oldest_first() {
         let mut registry = Registry::default();
-        assert_eq!(marked(&mut registry, 7, None), Marked::New);
-        assert_eq!(marked(&mut registry, 3, Some("Build done")), Marked::New);
-        assert_eq!(marked(&mut registry, 5, None), Marked::New);
+        marked(&mut registry, 7, None);
+        marked(&mut registry, 3, Some("Build done"));
+        marked(&mut registry, 5, None);
         // Marked again: keeps its place, gains the message it lacked once.
         assert_eq!(marked(&mut registry, 7, Some("Waiting")), Marked::Updated);
         assert_eq!(marked(&mut registry, 7, Some("Other")), Marked::Unchanged);
@@ -626,10 +635,22 @@ mod tests {
         assert_eq!(registry.count(), 2);
 
         // A session marked again after clearing goes to the back.
-        assert_eq!(marked(&mut registry, 7, None), Marked::New);
+        marked(&mut registry, 7, None);
         assert_eq!(registry.next(), Some(3));
         assert!(registry.clear(3) && registry.clear(5));
         assert_eq!(registry.next(), Some(7));
+    }
+
+    #[test]
+    fn attention_sound_plays_for_the_first_message_until_cleared() {
+        let mut registry = Registry::default();
+        assert!(!marked(&mut registry, 1, None).first_message());
+        assert!(marked(&mut registry, 1, Some("Waiting")).first_message());
+        assert!(!marked(&mut registry, 1, Some("Still waiting")).first_message());
+        assert!(!marked(&mut registry, 1, None).first_message());
+        assert!(marked(&mut registry, 2, Some("Another pane")).first_message());
+        registry.clear(1);
+        assert!(marked(&mut registry, 1, Some("Waiting again")).first_message());
     }
 
     #[test]

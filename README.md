@@ -102,6 +102,9 @@ right-click it to pop the whole tab out into a new window. Drag a pane by its to
 **Attention.** A pane whose program rings the bell or sends a notification gets a small brick on its title until you
 look at it, and the top bar counts the panes that need you. ⌘J (Ctrl+Shift+J on Windows and Linux) goes to the oldest,
 in whichever tab or window it is.
+Turn on **Play a sound** in **Settings → Notifications → Attention** for a short knock when a pane you aren't
+looking at sends its first attention message. Any program can ask for input with an OSC 7501 `blocked` status;
+plain terminal bells stay silent.
 
 **Find.** ⌘F (Ctrl+Shift+F) opens a find bar over the focused pane's output, with case, whole-word and regex options;
 the scrollbar marks every match.

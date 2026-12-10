@@ -158,8 +158,9 @@ export interface PaneAttention {
   /**
    * Marks session `id` as needing the user, with `message` when the shell sent one; `title` is its pane's chip text,
    * which a desktop notification shows. Marking a marked session again only adds a message it lacked.
+   * Returns true when this was the first message since the mark was added.
    */
-  mark(id: SessionId, message: string | undefined, title: string): Promise<void>;
+  mark(id: SessionId, message: string | undefined, title: string): Promise<boolean>;
   /** Clears session `id`'s mark, if it has one. */
   clear(id: SessionId): Promise<void>;
   /** Brings the window of the oldest marked pane to the front and has it focus that pane, which clears its mark. */
