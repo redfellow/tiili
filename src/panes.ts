@@ -94,6 +94,11 @@ import { windowTitle } from "./windowTitle";
 
 /** Changes settle this long before the window tells the app its state for the next launch. */
 const SAVE_SETTLE_MS = 500;
+/**
+ * The longest a change waits to be saved: changes that keep coming faster than they settle, such as a title an agent
+ * animates, would otherwise hold the save back for as long as they come.
+ */
+const SAVE_MAX_WAIT_MS = 5000;
 /** How long the focus-by-number key (⌘, or Alt on Windows and Linux) is held alone before the panes show their numbers. */
 const INDEX_HINT_MS = 300;
 /** The focus action each of the macOS Shell menu's focus items carries out. */
@@ -236,6 +241,8 @@ export class Panes {
   private sharingAll: boolean;
   /** The pending state report for the next launch, once changes settle. */
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When the oldest change not yet saved has to be saved by, at the latest. */
+  private saveDue: number | undefined;
   /** The state reports in flight, one after another so an older one never lands after a newer one. */
   private saving: Promise<void> = Promise.resolve();
   /** The window's minimized panes, of any of its tabs, in the order they were minimized. */
@@ -1939,11 +1946,13 @@ export class Panes {
   /** Tells the app this window's state for the next launch once changes have settled. */
   private scheduleSave(): void {
     if (!this.backend.session) return;
+    const now = Date.now();
+    this.saveDue ??= now + SAVE_MAX_WAIT_MS;
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
       this.saveState().catch(() => undefined);
-    }, SAVE_SETTLE_MS);
+    }, Math.max(0, Math.min(SAVE_SETTLE_MS, this.saveDue - now)));
   }
 
   /**
@@ -1955,6 +1964,7 @@ export class Panes {
     if (!session) return Promise.resolve();
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
+    this.saveDue = undefined;
     const next = this.saving.then(async () => {
       const keep = this.settings().behaviour.restoreScrollback;
       const tabs: SavedTab[] = [];

@@ -2,6 +2,8 @@
 //! and Linux, the name of the pseudo-terminal's foreground process. A title counts only while the
 //! foreground process that was in front when it arrived stays there, so a stale title never lingers.
 
+use std::time::{Duration, Instant};
+
 use crate::resume::{Record, Resume};
 
 /// An OSC's introducer: `ESC ]`.
@@ -156,6 +158,32 @@ pub struct Foreground {
 /// Called whenever a pane's command changes.
 pub type CommandFn = Box<dyn FnMut(&str) + Send>;
 
+/// How long a title a program set waits after the last reported change before it is reported in turn. A title that
+/// changes faster (a progress count, a spinner [`still_title`] does not know) is reported about once per this, the
+/// latest one winning, instead of relabelling the pane, the window and its menus on every frame.
+pub const TITLE_SETTLE: Duration = Duration::from_secs(1);
+
+/// Whether `c` is a frame of a spinner that agents and other programs animate in their window titles: braille
+/// patterns (`⠋⠙⠹`…), circle quarters and phases (`◐◓`, `○◔◑◕●`) and the dingbat asterisks and stars (`✢✳✶✻✽`).
+fn is_spinner_frame(c: char) -> bool {
+    matches!(c, '\u{2800}'..='\u{28FF}' | '\u{25CB}' | '\u{25CF}' | '\u{25D0}'..='\u{25D5}' | '\u{2722}'..='\u{273D}')
+}
+
+/// `title` without the spinner frames programs animate in it, its spaces collapsed, so a title whose only change is
+/// its spinner's next frame stays the same. A title of nothing but a spinner keeps it, rather than going empty and
+/// handing the title back.
+pub fn still_title(title: &str) -> String {
+    let words: Vec<&str> = title
+        .split(|c: char| c.is_whitespace() || is_spinner_frame(c))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.is_empty() {
+        title.trim().to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
 /// One pane's command: the title the foreground program set, else the foreground process's name,
 /// else the shell's name.
 pub struct CommandTracker {
@@ -166,6 +194,10 @@ pub struct CommandTracker {
     /// (`None` when that could not be read).
     title: Option<(Option<i32>, String)>,
     last: Option<String>,
+    /// When the command was last reported.
+    reported: Option<Instant>,
+    /// A title change held back by [`TITLE_SETTLE`], reported by the next output or poll after it.
+    held: bool,
     on_change: CommandFn,
 }
 
@@ -178,28 +210,60 @@ impl CommandTracker {
             foreground: None,
             title: None,
             last: None,
+            reported: None,
+            held: false,
             on_change,
         };
-        tracker.update();
+        tracker.update(Instant::now(), false);
         tracker
     }
 
     /// Scans the program's output for titles; `foreground` reads who is in front when one arrives.
     pub fn feed_output(&mut self, data: &[u8], foreground: impl FnOnce() -> Option<Foreground>) {
-        let Some(title) = self.scanner.feed(data) else {
+        self.feed_output_at(Instant::now(), data, foreground);
+    }
+
+    /// [`feed_output`](Self::feed_output) at `now`. A new title is reported at once unless the last report was under
+    /// [`TITLE_SETTLE`] ago; then it is held, and whatever output or poll comes once that has passed reports it.
+    pub fn feed_output_at(
+        &mut self,
+        now: Instant,
+        data: &[u8],
+        foreground: impl FnOnce() -> Option<Foreground>,
+    ) {
+        let Some(title) = self.scanner.feed(data).map(|t| still_title(&t)) else {
+            if self.held {
+                self.update(now, true);
+            }
             return;
         };
+        // The same title again, such as a spinner's next frame: nothing to read or report.
+        if self
+            .title
+            .as_ref()
+            .is_some_and(|(_, shown)| *shown == title)
+        {
+            if self.held {
+                self.update(now, true);
+            }
+            return;
+        }
         self.set_foreground(foreground());
         let pgid = self.foreground.as_ref().map(|f| f.pgid);
         // An empty title is how programs hand the title back.
         self.title = (!title.is_empty()).then_some((pgid, title));
-        self.update();
+        self.update(now, true);
     }
 
     /// The foreground process read from the pseudo-terminal, `None` where it cannot be read.
     pub fn report_foreground(&mut self, foreground: Option<Foreground>) {
+        self.report_foreground_at(Instant::now(), foreground);
+    }
+
+    /// [`report_foreground`](Self::report_foreground) at `now`; reports at once, a held title included.
+    pub fn report_foreground_at(&mut self, now: Instant, foreground: Option<Foreground>) {
         self.set_foreground(foreground);
-        self.update();
+        self.update(now, false);
     }
 
     fn set_foreground(&mut self, next: Option<Foreground>) {
@@ -227,12 +291,25 @@ impl CommandTracker {
         }
     }
 
-    fn update(&mut self) {
+    /// Reports the command if it changed; a `settle`d report waits until [`TITLE_SETTLE`] after the last one.
+    fn update(&mut self, now: Instant, settle: bool) {
         let next = self.current();
-        if self.last.as_ref() != Some(&next) {
-            (self.on_change)(&next);
-            self.last = Some(next);
+        if self.last.as_ref() == Some(&next) {
+            self.held = false;
+            return;
         }
+        if settle
+            && self
+                .reported
+                .is_some_and(|at| now.duration_since(at) < TITLE_SETTLE)
+        {
+            self.held = true;
+            return;
+        }
+        (self.on_change)(&next);
+        self.last = Some(next);
+        self.reported = Some(now);
+        self.held = false;
     }
 }
 
@@ -540,14 +617,101 @@ mod tests {
                 "zsh".into(),
                 Box::new(move |c: &str| sink.lock().unwrap().push(c.to_string())),
             );
+            // Steps further apart than the title settle, so every change is reported as it comes.
+            let mut now = Instant::now();
             for step in steps {
+                now += TITLE_SETTLE * 2;
                 match step {
-                    Poll(f) => tracker.report_foreground(f),
-                    Output(data, f) => tracker.feed_output(data, || f),
+                    Poll(f) => tracker.report_foreground_at(now, f),
+                    Output(data, f) => tracker.feed_output_at(now, data, || f),
                 }
             }
             assert_eq!(*seen.lock().unwrap(), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn spinner_frames_leave_the_title_still() {
+        let cases = [
+            ("omp ⠙ fixing tests", "omp fixing tests"),
+            ("omp ⢰ fixing tests", "omp fixing tests"),
+            ("◐ build", "build"),
+            ("✳ Claude Code", "Claude Code"),
+            ("omp > fixing tests", "omp > fixing tests"),
+            ("vim notes.md", "vim notes.md"),
+            ("repo · #12", "repo · #12"),
+            ("⠋", "⠋"),
+            ("", ""),
+        ];
+        for (title, expected) in cases {
+            assert_eq!(still_title(title), expected, "{title:?}");
+        }
+    }
+
+    #[test]
+    fn an_animated_title_is_read_and_reported_once_a_frame_changes_nothing() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let mut tracker = CommandTracker::new(
+            "zsh".into(),
+            Box::new(move |c: &str| sink.lock().unwrap().push(c.to_string())),
+        );
+        let start = Instant::now() + TITLE_SETTLE * 2;
+        tracker.report_foreground_at(start, fg(2, "omp"));
+        let reads = Arc::new(Mutex::new(0));
+        for (i, frame) in ["⠙", "⠸", "⢰", "⣠", "⣄", "⡆"].iter().enumerate() {
+            let reads = Arc::clone(&reads);
+            let at = start + TITLE_SETTLE * 2 + Duration::from_millis(250) * i as u32;
+            let data = format!("\x1b]0;omp {frame} work\x07");
+            tracker.feed_output_at(at, data.as_bytes(), move || {
+                *reads.lock().unwrap() += 1;
+                fg(2, "omp")
+            });
+        }
+        assert_eq!(*seen.lock().unwrap(), ["zsh", "omp", "omp work"]);
+        assert_eq!(
+            *reads.lock().unwrap(),
+            1,
+            "the foreground is read for the first frame only"
+        );
+    }
+
+    #[test]
+    fn titles_changing_faster_than_the_settle_are_held_until_it_passes() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let mut tracker = CommandTracker::new(
+            "zsh".into(),
+            Box::new(move |c: &str| sink.lock().unwrap().push(c.to_string())),
+        );
+        let start = Instant::now() + TITLE_SETTLE * 2;
+        let step = Duration::from_millis(200);
+        for i in 0..4u32 {
+            let data = format!("\x1b]2;install {}%\x07", i * 25);
+            tracker.feed_output_at(start + step * i, data.as_bytes(), || fg(2, "npm"));
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["zsh", "install 0%"],
+            "later ones wait"
+        );
+        tracker.feed_output_at(start + TITLE_SETTLE, b"more output", || fg(2, "npm"));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            ["zsh", "install 0%", "install 75%"],
+            "the latest lands with the next output once the settle has passed"
+        );
+        tracker.feed_output_at(
+            start + TITLE_SETTLE + step,
+            b"\x1b]2;install 100%\x07",
+            || fg(2, "npm"),
+        );
+        tracker.report_foreground_at(start + TITLE_SETTLE + step * 2, fg(2, "npm"));
+        assert_eq!(
+            seen.lock().unwrap().last().map(String::as_str),
+            Some("install 100%"),
+            "a poll reports a held title at once"
+        );
     }
 
     #[test]
