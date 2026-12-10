@@ -1,4 +1,5 @@
 import { AttentionGate, type AttentionMark, type AttentionSignal, requestedSignal } from "./attention";
+import { playAttentionSound } from "./attentionSound";
 import type {
   Backend,
   BusyEverywhere,
@@ -1837,7 +1838,11 @@ export class Panes {
     if (pane === this.current() && document.hasFocus()) return;
     const result = pane.gate.signal(signal, performance.now());
     if (!result) return;
-    attention.mark(session, result.message, pane.chip.textContent ?? "").catch(() => undefined);
+    attention.mark(session, result.message, pane.chip.textContent ?? "").then((firstMessage) => {
+      if (firstMessage && this.settings().attention.sound && !(pane === this.current() && document.hasFocus())) {
+        playAttentionSound();
+      }
+    }).catch(() => undefined);
   }
 
   /**

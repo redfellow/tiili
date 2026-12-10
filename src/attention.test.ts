@@ -1,12 +1,16 @@
 // @harvaaja-test-tier: fast
+import { promisify } from "node:util";
+import { Terminal } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
 import {
   AttentionGate,
   type AttentionSignal,
   type GateResult,
+  listenForAttention,
   parseOsc9,
   parseOsc99,
   parseOsc777,
+  parseOsc7501,
   RATE_LIMIT_MS,
   requestedSignal,
   sanitizeMessage,
@@ -36,6 +40,48 @@ describe("attention signals", () => {
   ];
   it.each(sanitized)("%s", (_name, input, expected) => {
     expect(sanitizeMessage(input)).toBe(expected);
+  });
+});
+
+describe("OSC 7501 blocked reports", () => {
+  it.each([
+    ["omp question", "state=blocked:kind=question:app=omp:msg=VGlpbGkga25vY2sgc21va2UgdGVzdD8=", "Tiili knock smoke test?"],
+    ["other program", "app=deploy:id=eu-west:msg=QXBwcm92ZSBkZXBsb3k/:state=blocked", "Approve deploy?"],
+    ["no app or message", "state=blocked", "Waiting for input"],
+    ["last valid pair wins", "state=working:broken: state = blocked :msg=QQ:msg=Qg", "B"],
+    ["UTF-8", "state=blocked:msg=SGVsbG8g8J+Riw", "Hello 👋"],
+    ["cleared", "state=blocked:state=clear", undefined],
+    ["idle", "state=idle", undefined],
+    ["working", "state=working", undefined],
+    ["done", "state=done", undefined],
+    ["error", "state=error", undefined],
+    ["query", "?", undefined],
+    ["no state", "app=deploy:msg=QQ", undefined],
+    ["invalid base64", "state=blocked:msg=AA===", undefined],
+    ["invalid UTF-8", "state=blocked:msg=/w==", undefined],
+    ["control character", "state=blocked:msg=QQpC", undefined],
+    ["oversized decoded message", `state=blocked:msg=${btoa("x".repeat(2049))}`, undefined],
+    ["oversized report", `state=blocked:unknown=${"x".repeat(4096)}`, undefined],
+  ])("%s", (_name, report, expected) => {
+    expect(parseOsc7501(report)).toBe(expected);
+  });
+
+  it("a real terminal upgrades a bare bell only for a blocked report, regardless of the sender", async () => {
+    const term = new Terminal();
+    const gate = new AttentionGate();
+    const results: GateResult[] = [];
+    let now = 0;
+    listenForAttention(term, (signal) => results.push(gate.signal(signal, now)));
+    const write = promisify(term.write.bind(term));
+    try {
+      await write("\x07");
+      now = 500;
+      await write("\x1b]7501;state=working:app=deploy\x1b\\\x1b]7501;state=blocked:app=deploy\x07");
+      await write("\x1b]7501;state=blocked:app=deploy\x1b\\");
+      expect(results).toEqual([{ action: "mark" }, { action: "message", message: "Waiting for input" }, undefined]);
+    } finally {
+      term.dispose();
+    }
   });
 });
 
@@ -91,11 +137,11 @@ describe("AttentionGate", () => {
     [
       "Rate limit: a second signal within 2 s is dropped, after 2 s fires",
       [
-        [bell, 0],
+        [message, 0],
         [message, 500],
         [bell, 2000],
       ],
-      [{ action: "mark" }, undefined, { action: "mark" }],
+      [{ action: "mark", message: "Done" }, undefined, { action: "mark" }],
     ],
   ];
   it.each(cases)("%s", (_name, signals, expected) => {

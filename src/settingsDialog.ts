@@ -1,3 +1,4 @@
+import { playAttentionSound } from "./attentionSound";
 import type { InstalledShells, ShellProblem, UnsavedChoice } from "./backend";
 import type { Platform } from "./keymap";
 import {
@@ -709,6 +710,10 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
   const appIcon = segmented("Dock icon", APP_ICONS.map((value) => ({ value, label: APP_ICON_LABELS[value] })), changed);
   const { place, asks } = APP_ICON_PLACES[options.platform];
   const notify = segmented("Notify", NOTIFY_MODES.map((value) => ({ value, label: NOTIFY_LABELS[value] })), changed);
+  const sound = element("input", { type: "checkbox", name: "attentionSound" });
+  const previewSound = element("button", { type: "button", className: "settings-copy" }, "Preview");
+  previewSound.setAttribute("aria-label", "Preview attention sound");
+  previewSound.addEventListener("click", playAttentionSound);
   const badge = element("input", { type: "checkbox", name: "attentionBadge" });
   const bounce = segmented(asks, BOUNCE_MODES.map((value) => ({ value, label: BOUNCE_LABELS[value] })), changed);
   const confirmClose = segmented("Confirm closing",
@@ -950,6 +955,8 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
         infoButton("Notify",
           "A desktop notification while no tiili window is in front: for messages only, or for bells too." +
           (options.platform === "windows" ? " Windows shows them only in installed builds of tiili." : ""))),
+      row("Sound", check(sound, "Play a sound"), previewSound,
+        infoButton("Sound", "Plays once when a pane you aren't looking at sends an attention message. Bells are silent.")),
       row(place, check(badge, "Badge the app icon"), element("span", { className: "settings-row-sub" }, asks),
         bounce.el),
       row("Claude Code", element("span", {}, "Add one line to its settings so tiili hears when it waits"), copyAgents,
@@ -1157,6 +1164,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     updatesAuto.checked = settings.updates.autoCheck;
     appIcon.set(settings.appIcon);
     notify.set(settings.attention.notify);
+    sound.checked = settings.attention.sound;
     badge.checked = settings.attention.badge;
     bounce.set(settings.attention.bounce);
     tiling.show(settings.tiling.layout);
@@ -1200,7 +1208,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
     appIcon: appIcon.value(),
     prompt: prompt.value(),
     updates: { autoCheck: updatesAuto.checked },
-    attention: { notify: notify.value(), badge: badge.checked, bounce: bounce.value() },
+    attention: { notify: notify.value(), sound: sound.checked, badge: badge.checked, bounce: bounce.value() },
     shell: shellMenu.value === OTHER_SHELL ? shellPath.value : shellMenu.value,
   });
 

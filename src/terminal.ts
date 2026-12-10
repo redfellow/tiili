@@ -3,7 +3,7 @@ import { LigaturesAddon } from "@xterm/addon-ligatures";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { Terminal } from "@xterm/xterm";
-import { type AttentionSignal, parseOsc9, parseOsc99, parseOsc777, sanitizeMessage } from "./attention";
+import { type AttentionSignal, listenForAttention } from "./attention";
 import type { Backend, PaneLaunch, SessionId } from "./backend";
 import { attachCompositionInput } from "./compositionInput";
 import { createFindBar, type FindBar } from "./findBar";
@@ -192,10 +192,11 @@ export function refreshTheme(term: Terminal): void {
  * exits. `zoom()` is the pane's zoom offset in pixels, added to the font size whenever the terminal refits, and
  * `onExit` hears the exit code each time a shell exits, and `onOutput` is called as each chunk of the shell's output
  * arrives. With `adopt` the terminal starts no shell: it shows the adopted scrollback, then takes over that running
- * session, whose output kept during the move follows, and resizes it so full-screen programs redraw. `onSignal` hears each bell and each notification escape code (OSC 9, OSC 777 `notify`, OSC 99) the
- * shell sends, with its message made safe; an adopted scrollback rings nothing. With `launch` the session runs that
- * program instead of a shell, and a failure to start it rejects (after freeing the terminal) instead of being written
- * into the terminal. With `restore` (a pane reopened from the last session) the terminal first shows its preface,
+ * session, whose output kept during the move follows, and resizes it so full-screen programs redraw. `onSignal`
+ * hears bells, notification escape codes and blocked program status reports; an adopted scrollback rings nothing.
+ * With `launch` the session runs that program instead of a shell, and a failure to start it rejects (after freeing
+ * the terminal) instead of being written into the terminal. With `restore` (a pane reopened from the last session)
+ * the terminal first shows its preface,
  * which rings nothing, and its shell starts with the restored line as its newest history entry.
  */
 export async function openTerminal(
@@ -264,19 +265,9 @@ export async function openTerminal(
 
   // Bells and notifications from the shell; not while a moved pane's scrollback is replayed.
   let replaying = false;
-  const hear = (signal: AttentionSignal) => {
+  listenForAttention(term, (signal) => {
     if (!replaying) onSignal(signal);
-  };
-  term.onBell(() => hear({ kind: "bell" }));
-  const notification = (parse: (data: string) => string | undefined) => (data: string) => {
-    const parsed = parse(data);
-    const text = parsed === undefined ? undefined : sanitizeMessage(parsed);
-    if (text !== undefined) hear({ kind: "message", text });
-    return true;
-  };
-  term.parser.registerOscHandler(9, notification(parseOsc9));
-  term.parser.registerOscHandler(777, notification(parseOsc777));
-  term.parser.registerOscHandler(99, notification(parseOsc99));
+  });
 
   // A shell that could not start says so in its own, empty terminal. Errors once something runs there show as a
   // notice instead, so they never land on top of a full-screen program.

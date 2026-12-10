@@ -167,6 +167,8 @@ export type BounceMode = (typeof BOUNCE_MODES)[number];
 
 export interface AttentionSettings {
   notify: NotifyMode;
+  /** Play a sound for the first message from a pane that needs attention. */
+  sound: boolean;
   /** The app icon shows the count of panes that need you. */
   badge: boolean;
   bounce: BounceMode;
@@ -244,7 +246,7 @@ export const DEFAULT_SETTINGS: Settings = {
   prompt: "off",
   shell: "",
   updates: { autoCheck: true },
-  attention: { notify: "messages", badge: true, bounce: "once" },
+  attention: { notify: "messages", sound: false, badge: true, bounce: "once" },
 };
 
 /** Allowed range of each numeric font setting and the step values snap to. */
@@ -370,6 +372,7 @@ export function normalize(value: unknown): Settings {
       notify: NOTIFY_MODES.includes(attention.notify as NotifyMode)
         ? (attention.notify as NotifyMode)
         : DEFAULT_SETTINGS.attention.notify,
+      sound: typeof attention.sound === "boolean" ? attention.sound : DEFAULT_SETTINGS.attention.sound,
       badge: typeof attention.badge === "boolean" ? attention.badge : DEFAULT_SETTINGS.attention.badge,
       bounce: BOUNCE_MODES.includes(attention.bounce as BounceMode)
         ? (attention.bounce as BounceMode)

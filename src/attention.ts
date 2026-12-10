@@ -4,11 +4,11 @@
  * Pure, so it tests without a terminal.
  */
 
+import type { Terminal } from "@xterm/xterm";
+
 /** A report longer than this many UTF-8 bytes is ignored whole. */
 export const MAX_MESSAGE_BYTES = 4096;
-/** A BEL and an OSC 9 this close together count as one signal. */
-export const MERGE_MS = 100;
-/** One pane fires at most once in this long. */
+/** Minimum time between new marks from one pane, in milliseconds. */
 export const RATE_LIMIT_MS = 2000;
 
 /** One attention signal: a bell, or a notification with its (sanitised) message text. */
@@ -42,11 +42,12 @@ export function parseOsc777(data: string): string | undefined {
   return title && body ? `${title}: ${body}` : title || body;
 }
 
-/** Decodes base64 `text` as UTF-8, or undefined when it is not base64. */
-function fromBase64(text: string): string | undefined {
+/** Decodes base64 `text` as UTF-8, or undefined when it is invalid or too long. */
+function fromBase64(text: string, limit = Infinity, decoder?: TextDecoder): string | undefined {
   try {
-    const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-    return new TextDecoder().decode(bytes);
+    const raw = atob(text);
+    if (raw.length > limit) return undefined;
+    return (decoder ?? new TextDecoder()).decode(Uint8Array.from(raw, (c) => c.charCodeAt(0)));
   } catch {
     return undefined;
   }
@@ -71,14 +72,53 @@ export function parseOsc99(data: string): string | undefined {
   return meta.get("e") === "1" ? fromBase64(text) : text;
 }
 
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+const utf8 = new TextEncoder();
+// eslint-disable-next-line no-control-regex
+const messageControls = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/** Attention subset of OSC 7501: a blocked report becomes a message, without tracking program status records. */
+export function parseOsc7501(data: string): string | undefined {
+  // The protocol caps the whole sequence at 4096 bytes, including the 9-byte OSC prefix and ST.
+  const limit = MAX_MESSAGE_BYTES - 9;
+  if (data.length > limit || utf8.encode(data).length > limit) return undefined;
+  let state: string | undefined;
+  let msg: string | undefined;
+  for (const pair of data.split(":")) {
+    const field = /^\s*(state|msg)\s*=\s*([A-Za-z0-9_.,+/=-]*)\s*$/.exec(pair);
+    if (field?.[1] === "state") state = field[2];
+    if (field?.[1] === "msg") msg = field[2];
+  }
+  if (state !== "blocked") return undefined;
+  if (!msg) return "Waiting for input";
+  if (msg.length > 2732) return undefined;
+  const text = fromBase64(msg, 2048, strictUtf8);
+  if (text === undefined || text.replace(messageControls, "") !== text) return undefined;
+  return text.trim() || "Waiting for input";
+}
+
 /**
  * `text` made safe to show as plain text: control characters (C0, DEL and C1) removed and the ends trimmed.
  * Undefined when the report is over `MAX_MESSAGE_BYTES` bytes, which is then ignored.
  */
 export function sanitizeMessage(text: string): string | undefined {
-  if (new TextEncoder().encode(text).length > MAX_MESSAGE_BYTES) return undefined;
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
+  if (utf8.encode(text).length > MAX_MESSAGE_BYTES) return undefined;
+  return text.replace(messageControls, "").trim();
+}
+
+/** Sends the terminal's attention signals with messages made safe for display. */
+export function listenForAttention(term: Pick<Terminal, "onBell" | "parser">, hear: (signal: AttentionSignal) => void): void {
+  term.onBell(() => hear({ kind: "bell" }));
+  const notification = (parse: (data: string) => string | undefined) => (data: string) => {
+    const parsed = parse(data);
+    const text = parsed === undefined ? undefined : sanitizeMessage(parsed);
+    if (text !== undefined) hear({ kind: "message", text });
+    return true;
+  };
+  term.parser.registerOscHandler(9, notification(parseOsc9));
+  term.parser.registerOscHandler(777, notification(parseOsc777));
+  term.parser.registerOscHandler(99, notification(parseOsc99));
+  term.parser.registerOscHandler(7501, notification(parseOsc7501));
 }
 
 /**
@@ -96,26 +136,22 @@ export type GateResult =
   | { action: "message"; message: string }
   | undefined;
 
-/**
- * One pane's gate: it fires at most once every `RATE_LIMIT_MS`, and a bell and an OSC 9 arriving within `MERGE_MS`
- * of each other count as one signal that keeps the message.
- */
+/** Rate-limits new marks, but lets the first message upgrade a bare mark even if the two signals are spaced apart. */
 export class AttentionGate {
-  private last: { at: number; kind: AttentionSignal["kind"] } | undefined;
+  private last: { at: number; hasMessage: boolean } | undefined;
 
   /** Passes `signal`, heard at `now` milliseconds, through the gate. */
   signal(signal: AttentionSignal, now: number): GateResult {
+    const message = signal.kind === "message" && signal.text !== "" ? signal.text : undefined;
     const last = this.last;
-    if (last && now - last.at < MERGE_MS) {
-      if (last.kind === "bell" && signal.kind === "message" && signal.text !== "") {
-        last.kind = "message";
-        return { action: "message", message: signal.text };
+    if (last && now - last.at < RATE_LIMIT_MS) {
+      if (!last.hasMessage && message !== undefined) {
+        last.hasMessage = true;
+        return { action: "message", message };
       }
       return undefined;
     }
-    if (last && now - last.at < RATE_LIMIT_MS) return undefined;
-    this.last = { at: now, kind: signal.kind };
-    if (signal.kind === "message" && signal.text !== "") return { action: "mark", message: signal.text };
-    return { action: "mark" };
+    this.last = { at: now, hasMessage: message !== undefined };
+    return message === undefined ? { action: "mark" } : { action: "mark", message };
   }
 }
