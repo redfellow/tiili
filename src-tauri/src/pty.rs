@@ -456,8 +456,9 @@ pub fn set_highlight(colour: &str) -> io::Result<()> {
     crate::shell_integration::write_highlight(&dir, colour)
 }
 
-/// Runs every tick about once a second while `alive` holds, on macOS and Linux; elsewhere neither
-/// the working directory nor the foreground process can be read, so it does nothing.
+/// Runs every tick about once a second (less often while quiet, see [`crate::quiet::poll_interval`]) while `alive`
+/// holds, on macOS and Linux; elsewhere neither the working directory nor the foreground process can be read, so it
+/// does nothing.
 fn poll(mut ticks: Vec<Box<dyn FnMut() + Send>>, alive: Arc<AtomicBool>) -> io::Result<()> {
     if ticks.is_empty() || cfg!(not(any(target_os = "linux", target_os = "macos"))) {
         return Ok(());
@@ -467,7 +468,7 @@ fn poll(mut ticks: Vec<Box<dyn FnMut() + Send>>, alive: Arc<AtomicBool>) -> io::
         .spawn(move || {
             while alive.load(Ordering::Relaxed) {
                 ticks.iter_mut().for_each(|tick| tick());
-                thread::sleep(POLL_INTERVAL);
+                thread::sleep(crate::quiet::poll_interval());
             }
         })?;
     Ok(())
@@ -485,9 +486,6 @@ pub type SessionCwdFn = Box<dyn FnMut(SessionId, &PaneCwd) + Send>;
 /// Called with the session's id whenever what runs in its pane changes: the title the foreground
 /// program set, else the foreground process's name, else the shell's name.
 pub type SessionCommandFn = Box<dyn FnMut(SessionId, &str) + Send>;
-
-/// How often a shell's working directory and foreground process are read on macOS and Linux.
-const POLL_INTERVAL: Duration = crate::cwd::POLL_INTERVAL;
 
 /// The home folder, where a shell starts when given no folder.
 fn home_dir() -> Option<PathBuf> {

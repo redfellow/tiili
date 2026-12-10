@@ -321,6 +321,16 @@ body {
   animation: badge-pulse 1.6s ease-in-out infinite;
 }
 
+/* While tiili is quiet (src/quiet.ts) nothing pulses or blinks: the swatch holds still and the cursor stays shown. */
+:root[data-quiet] .top-bar-badge[data-active] .top-bar-badge-swatch {
+  animation: none;
+}
+
+/* Over xterm's own, more specific blink rule. */
+:root[data-quiet] .xterm .xterm-cursor {
+  animation: none !important;
+}
+
 @keyframes badge-pulse {
   50% {
     opacity: 0.35;

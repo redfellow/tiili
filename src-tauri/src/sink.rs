@@ -58,17 +58,27 @@ pub const OUTPUT_FRAME: Duration = Duration::from_millis(16);
 /// Held-back output this large is handed on at once rather than at the end of the frame.
 const BATCH_MAX: usize = 64 * 1024;
 
-/// A target handing output on to `target` at most about once every [`OUTPUT_FRAME`]. Output after a quiet frame goes
+/// A target handing output on to `target` at most about once every [`OUTPUT_FRAME`], or every
+/// [`crate::quiet::QUIET_FRAME`] while tiili is quiet ([`crate::quiet::output_frame`]). Output after a quiet frame goes
 /// at once, so typing echoes without delay; output that follows within the frame is held and goes, gathered, when it
 /// ends. Each channel message costs the webview a script to run and the terminal a write, whatever its size, so a
 /// program that writes in many small pieces (an agent streaming, a spinner, a progress bar) costs far less this way.
 /// An empty chunk, and dropping the target, hand on whatever is held at once.
 pub fn batched(target: SinkTarget) -> SinkTarget {
-    batched_every(target, OUTPUT_FRAME)
+    batched_with(target, crate::quiet::output_frame)
 }
 
 /// [`batched`] with a frame of `frame`.
+#[cfg(test)]
 pub fn batched_every(target: SinkTarget, frame: Duration) -> SinkTarget {
+    batched_with(target, move || frame)
+}
+
+/// [`batched`] with the frame `frame` gives each time it is needed.
+fn batched_with(
+    target: SinkTarget,
+    frame: impl Fn() -> Duration + Send + Sync + 'static,
+) -> SinkTarget {
     let batcher = Arc::new(Batcher {
         batch: Mutex::new(Batch {
             target,
@@ -78,8 +88,12 @@ pub fn batched_every(target: SinkTarget, frame: Duration) -> SinkTarget {
             closed: false,
         }),
         wake: Condvar::new(),
-        frame,
+        frame: Box::new(frame),
     });
+    if let Ok(mut all) = BATCHERS.lock() {
+        all.retain(|b| b.strong_count() > 0);
+        all.push(Arc::downgrade(&batcher));
+    }
     let flusher = Arc::clone(&batcher);
     let spawned = std::thread::Builder::new()
         .name("pty-output".into())
@@ -118,7 +132,24 @@ impl Batch {
 struct Batcher {
     batch: Mutex<Batch>,
     wake: Condvar,
-    frame: Duration,
+    frame: Box<dyn Fn() -> Duration + Send + Sync>,
+}
+
+/// Every batcher, so that a shorter frame ([`wake_batches`]) reaches the ones waiting out a longer one.
+static BATCHERS: Mutex<Vec<std::sync::Weak<Batcher>>> = Mutex::new(Vec::new());
+
+/// The frame has just got shorter (tiili is no longer quiet): every batcher hands on what it holds now and goes on
+/// with the new frame.
+pub fn wake_batches() {
+    let all: Vec<Arc<Batcher>> = BATCHERS
+        .lock()
+        .map(|all| all.iter().filter_map(std::sync::Weak::upgrade).collect())
+        .unwrap_or_default();
+    for batcher in all {
+        if let Ok(mut batch) = batcher.batch.lock() {
+            batch.flush(Instant::now());
+        }
+    }
 }
 
 impl Batcher {
@@ -140,7 +171,7 @@ impl Batcher {
                 continue;
             }
             let now = Instant::now();
-            let due = batch.sent.map_or(now, |at| at + self.frame);
+            let due = batch.sent.map_or(now, |at| at + (self.frame)());
             if now < due {
                 batch = match self.wake.wait_timeout(batch, due - now) {
                     Ok((guard, _)) => guard,
@@ -164,7 +195,7 @@ impl Batcher {
         let quiet = batch.pending.is_empty()
             && batch
                 .sent
-                .is_none_or(|at| now.duration_since(at) >= self.frame);
+                .is_none_or(|at| now.duration_since(at) >= (self.frame)());
         if batch.direct || quiet {
             (batch.target)(data);
             batch.sent = Some(now);

@@ -129,6 +129,9 @@ pub fn pick(choice: IconChoice, variant: Variant, frame: Option<usize>, bundled:
 /// How often the ticker ticks while the attention ring shows: a quarter of [`FRAME_INTERVAL`], so the working
 /// frames keep their pace by moving on every [`TICKS_PER_FRAME`] ticks.
 pub const RING_TICK: Duration = Duration::from_millis(83);
+
+/// How often the ticker looks again while tiili is quiet ([`crate::quiet`]) and the icon holds still.
+const QUIET_TICK: Duration = Duration::from_secs(1);
 pub const TICKS_PER_FRAME: usize = 4;
 
 /// Ticks in one breath of the attention ring, about 3 seconds.
@@ -275,6 +278,11 @@ fn start_ticker<R: Runtime>(app: AppHandle<R>) {
                 state.tick.store(0, Ordering::SeqCst);
                 loop {
                     if state.active() {
+                        // Quiet: the icon holds its frame and the ring its step, looked at again each second.
+                        if crate::quiet::is_quiet() {
+                            std::thread::sleep(QUIET_TICK);
+                            continue;
+                        }
                         apply(&app);
                         // Tick fast only while the ring breathes; the working frames alone need a tick per frame.
                         let (sleep, step) = if state.wants_attention() {

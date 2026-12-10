@@ -268,6 +268,8 @@ export interface AppEvents {
   "open-shortcuts": undefined;
   "pane-cwd": PaneCwd;
   "pane-command": PaneCommand;
+  /** Whether tiili is quiet: nobody has used the computer for a while, or no tiili window can be seen. */
+  quiet: boolean;
   /** The pane running this session recorded a resume command. */
   "pane-resume": SessionId;
   "settings-changed": unknown;
@@ -387,6 +389,8 @@ export interface Backend {
   readonly notes: NoteStore;
   /** Sets this window's title, as the window switcher and taskbar show it; does nothing where there is no window. */
   setTitle(title: string): Promise<void>;
+  /** Tells the app whether this window's page is hidden, which with every window hidden makes tiili quiet. */
+  reportVisibility?(hidden: boolean): Promise<void>;
   /** Closes the window, after its last pane closed. */
   closeWindow(): Promise<void>;
   /** Opens a full tiili window, cascaded from this one, whose first pane starts in `cwd` (home folder when absent). */
