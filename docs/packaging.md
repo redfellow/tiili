@@ -198,6 +198,17 @@ starts its own tiili even while the installed one runs, though both use the iden
 Middle-click opens no new window anywhere. The macOS Dock passes no middle click to apps, and on Windows and Linux
 a middle-click starts tiili again, which brings the last focused window to the front.
 
+## Test builds for a pull request
+
+To let someone on Windows test a pull request before it is released, add the `windows-build` label to it. The
+**pr-build** workflow (`.github/workflows/pr-build.yml`) then builds an unsigned NSIS installer of the pull request,
+uploads it as an Actions artifact kept for 14 days and links it in a comment on the pull request. It takes the label
+off when it ends, so adding the label again builds the newest commit. Downloading the artifact needs a GitHub login.
+
+The build has no updater bundle. It gets a dev version past the last release, as `npm run install-app` does (see
+[Installing on this Mac](#installing-on-this-mac)), so the in-app updater does not offer that release again over it,
+but does offer the next one. It installs over the installed tiili.
+
 ## Releasing
 
 One command cuts a release from a clean checkout:

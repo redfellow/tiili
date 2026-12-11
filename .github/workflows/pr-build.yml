@@ -1,0 +1,101 @@
+name: pr-build
+# Builds an unsigned Windows installer for a pull request when it gets the windows-build label, so someone on Windows
+# can test a fix before it is released. The installer is an Actions artifact, linked in a comment on the pull request.
+# It builds the pull request merged into its base, as CI checks it; the name carries the pull request's head commit.
+# The label is taken off when the run ends, so adding it again builds the pull request's newest commit.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  # The comment and taking the label off.
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: pr-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    if: github.event.label.name == 'windows-build'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The tags, for the dev version below.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # A dev version past the last release, as `npm run install-app` gives (see docs/packaging.md): it sorts after
+      # that release, so the in-app updater does not offer it again over the test build, but does offer the next one.
+      - name: Stamp a dev version
+        id: version
+        shell: bash
+        run: |
+          describe=$(git describe --tags --long --match 'v[0-9]*' || true)
+          version=$(DESCRIBE="$describe" node --input-type=module -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            import { buildVersion } from "./scripts/install-app.mjs";
+            import { setCargoLockVersion, setCargoVersion } from "./scripts/release.mjs";
+            const edit = (file, change) => writeFileSync(file, change(readFileSync(file, "utf8")));
+            const fallback = /^version\s*=\s*"([^"]+)"/m.exec(readFileSync("src-tauri/Cargo.toml", "utf8"))[1];
+            const version = buildVersion(process.env.DESCRIBE || undefined, fallback);
+            edit("src-tauri/Cargo.toml", (text) => setCargoVersion(text, version));
+            edit("src-tauri/Cargo.lock", (text) => setCargoLockVersion(text, version));
+            console.log(version);
+          ')
+          echo "Building tiili $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      # No signing secrets reach this job: the installer is unsigned and has no updater bundle.
+      - run: npm run bundle
+      - name: Find the installer
+        id: installer
+        shell: bash
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          file=$(find src-tauri/target -type f -path '*/bundle/nsis/*.exe' | head -n 1)
+          if [ -z "$file" ]; then
+            echo "No installer found"
+            exit 1
+          fi
+          echo "path=$file" >> "$GITHUB_OUTPUT"
+          echo "name=tiili-windows-pr$PR-${HEAD_SHA:0:7}" >> "$GITHUB_OUTPUT"
+      - name: Upload the installer
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.installer.outputs.name }}
+          path: ${{ steps.installer.outputs.path }}
+          retention-days: 14
+          if-no-files-found: error
+      - name: Link the installer on the pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          URL: ${{ steps.upload.outputs.artifact-url }}
+          NAME: ${{ steps.installer.outputs.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "Windows test build of tiili $VERSION: [$NAME]($URL) (unsigned, kept for 14 days; downloading it needs a GitHub login). Windows SmartScreen warns about it: choose **More info → Run anyway**. It installs over the tiili that is installed."
+      - name: Take the label off
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label windows-build
