@@ -1,5 +1,6 @@
 // Browser preview with a real shell: builds the dev bridge, then runs it and the Vite dev server with a
-// per-run token and a free loopback port. Stops the bridge when Vite exits, and both on SIGINT or SIGTERM.
+// per-run token and a free loopback port. Vite prints a private launch URL for its actual listening address.
+// Stops the bridge when Vite exits, and both on SIGINT or SIGTERM.
 // Arguments are passed to Vite, e.g. `npm run dev:browser -- --port 5173 --strictPort`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";

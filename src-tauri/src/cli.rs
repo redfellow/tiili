@@ -221,8 +221,9 @@ fn execute(
 }
 
 /// Runs `tiili claude-hook`: reads the hook's JSON on stdin and opens the subagent's pane or marks it done (see
-/// [`crate::claude_hook`]). Outside a pane, or with subagent panes turned off, it does nothing. It prints nothing, so
-/// Claude Code has no hook output to show.
+/// [`crate::claude_hook`]). Outside a pane, or with subagent panes turned off, it does nothing. It prints nothing on
+/// stdout and always succeeds, so Claude Code shows no hook error; a marker it refuses (a home folder that is not
+/// private, or a filesystem without Unix permissions) is named on stderr, which Claude Code keeps for its debug view.
 fn claude_hook(
     pid: Option<u32>,
     env: &dyn Fn(&str) -> Option<OsString>,
@@ -252,12 +253,22 @@ fn claude_hook(
         _ if panes_off => Ok(()),
         Hook::Start { markers, .. } => {
             // Without its marker the pane still opens; it then ends only when Claude Code is gone.
-            let _ = mark_started(markers);
+            if let Err(err) = mark_started(markers) {
+                eprintln!(
+                    "tiili: no subagent marker in {}: {err}",
+                    marker_dir().display()
+                );
+            }
             let args = open_args(&hook, watchable_pid(pid)).expect("a start opens a pane");
             execute(&args, env, cwd, &mut io::sink())
         }
         Hook::Stop(markers) => {
-            let _ = mark_stopped(markers);
+            if let Err(err) = mark_stopped(markers) {
+                eprintln!(
+                    "tiili: no subagent marker in {}: {err}",
+                    marker_dir().display()
+                );
+            }
             Ok(())
         }
         Hook::Ignore => Ok(()),

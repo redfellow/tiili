@@ -1,6 +1,6 @@
 // @harvaaja-test-tier: fast
 import { describe, expect, it } from "vitest";
-import { decodeServer, wsBackend, type SocketLike, type WsOptions } from "./backend-ws";
+import { browserBridgeToken, TOKEN_KEY, decodeServer, wsBackend, type SocketLike, type WsOptions } from "./backend-ws";
 import { PROMPT_IDS } from "./settings";
 
 type Opening = (socket: FakeSocket) => void;
@@ -173,5 +173,49 @@ describe("WebSocket backend", () => {
     ["null", null],
   ])("decodes %s", (text, expected) => {
     expect(decodeServer(text)).toEqual(expected);
+  });
+});
+
+describe("private browser bridge credential", () => {
+  const token = "0123456789abcdef".repeat(3);
+  function storage() {
+    const data = new Map<string, string>();
+    return {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value); },
+      removeItem: (key: string) => { data.delete(key); },
+    };
+  }
+
+  it("Consumes the launch fragment, removes it from history and keeps reloads in the same tab working", () => {
+    const saved = storage();
+    let clean = "";
+    expect(browserBridgeToken(`http://localhost:5173/#${TOKEN_KEY}=${token}&view=preview`, saved,
+      (url) => { clean = url; })).toBe(token);
+    expect(clean).toBe("http://localhost:5173/#view=preview");
+    expect(browserBridgeToken(clean, saved, () => undefined)).toBe(token);
+    expect(browserBridgeToken(clean, storage(), () => undefined)).toBe("");
+  });
+
+  it.each(["", "secret", "f".repeat(47), "g".repeat(48)])("Invalid launch credential %s clears old access", (bad) => {
+    const saved = storage();
+    saved.setItem(TOKEN_KEY, token);
+    expect(browserBridgeToken(`http://localhost/#${TOKEN_KEY}=${bad}`, saved, () => undefined)).toBe("");
+    expect(saved.getItem(TOKEN_KEY)).toBeNull();
+  });
+
+  it("Storage disabled: the launch still works and keeps the fragment for reload", () => {
+    const forbidden = () => { throw new Error("storage disabled"); };
+    let replaced = false;
+    expect(browserBridgeToken(`http://localhost/#${TOKEN_KEY}=${token}`,
+      { getItem: forbidden, setItem: forbidden, removeItem: forbidden },
+      () => { replaced = true; })).toBe(token);
+    expect(replaced).toBe(false);
+  });
+
+  it("Public preview without a credential starts no WebSocket", async () => {
+    const { backend, sockets } = setup(startsShell, { token: "" });
+    await expect(backend.spawn(24, 80, undefined, "off", () => undefined)).rejects.toThrow("private shell preview URL");
+    expect(sockets).toHaveLength(0);
   });
 });

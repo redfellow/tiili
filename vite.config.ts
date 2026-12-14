@@ -45,10 +45,9 @@ export function isLoopbackHost(host: string | boolean | undefined): boolean {
 }
 
 /**
- * Dev server only: when `npm run dev:browser` set the bridge's port and per-run token, gives the page the
- * token in a meta tag and proxies `/pty` WebSockets to the dev bridge. Builds never see any of it.
- * It refuses to start when the server is bound beyond this machine: the page carries the token and the proxy opens a
- * login shell, so anyone on the network could use both.
+ * Dev server only: proxies `/pty` and prints a private launch URL with the token in its fragment.
+ * The token is never served in HTML or JavaScript; fragments stay in the browser. Builds never see any of it.
+ * Refuses network binds because this proxy opens a login shell.
  */
 export function devBridge(env: Record<string, string | undefined> = process.env): Plugin {
   const port = env.TIILI_BRIDGE_PORT;
@@ -66,9 +65,23 @@ export function devBridge(env: Record<string, string | undefined> = process.env)
       }
       return { server: { proxy: { "/pty": { target: `ws://127.0.0.1:${port}`, ws: true } } } };
     },
-    transformIndexHtml: () =>
-      port && token ? [{ tag: "meta", attrs: { name: "tiili-bridge-token", content: token }, injectTo: "head" }] : [],
+    configureServer(server) {
+      if (!port || !token) return;
+      const printUrls = server.printUrls.bind(server);
+      server.printUrls = () => {
+        printUrls();
+        const local = server.resolvedUrls?.local[0];
+        if (local) server.config.logger.info(`  Private shell preview: ${bridgeLaunchUrl(local, token)}`);
+      };
+    },
   };
+}
+
+/** The actual listening origin/base, including a CLI-selected port, with a browser-only credential. */
+export function bridgeLaunchUrl(local: string, token: string): string {
+  const url = new URL(local);
+  url.hash = new URLSearchParams({ "tiili-bridge-token": token }).toString();
+  return url.href;
 }
 
 // Vite settings for Tauri: fixed port, no screen clearing, and src-tauri left to cargo.

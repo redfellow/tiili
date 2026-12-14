@@ -70,6 +70,17 @@ Turning it on SHALL add tiili's `SessionStart`, `SubagentStart` and `SubagentSto
 - **WHEN** Claude Code runs in a tiili pane with the hooks installed and starts an Explore subagent, which then finishes
 - **THEN** a pane titled after Explore follows the subagent's transcript, says it finished once `SubagentStop` runs, and closes by itself
 
+### Requirement: Private subagent markers
+Claude Code subagent markers SHALL live in a private directory under the user's home, never a shared temporary folder. On Unix the directory SHALL belong to the current user with no group or other access. Unsafe existing directories or marker links SHALL be refused. Marker creation SHALL be exclusive and SHALL NOT truncate an existing target. Windows SHALL use the user profile's inherited ACL and refuse reparse points.
+
+#### Scenario: Planted marker link
+- **WHEN** a marker path is a symbolic link to another file
+- **THEN** starting or stopping a subagent refuses the marker and leaves that file unchanged
+
+#### Scenario: Shared marker directory
+- **WHEN** an existing Unix marker directory allows group or other access
+- **THEN** the hook refuses it without changing its permissions or creating markers
+
 ### Requirement: Claude Code subagent hook stays quiet elsewhere
 Outside a tiili pane, or for any input other than a session's start or a subagent's start or stop, `tiili claude-hook` SHALL do nothing, print nothing and exit 0. With `TIILI_SUBAGENT_PANES=0` it SHALL ignore subagents.
 

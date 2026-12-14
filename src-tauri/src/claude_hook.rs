@@ -3,8 +3,8 @@
 //! Integrations (src/integrations.rs).
 //!
 //! On `SubagentStart` the hook opens a pane beside the one Claude Code runs in, keyed to the subagent, that runs
-//! `tiili follow` on the subagent's transcript (`<session>/subagents/agent-<id>.jsonl`) with a done marker in the temp
-//! folder and Claude Code's process id. On `SubagentStop` it creates that marker, so the pane says the subagent
+//! `tiili follow` on the subagent's transcript (`<session>/subagents/agent-<id>.jsonl`) with a done marker in a private folder under the user's
+//! home and Claude Code's process id. On `SubagentStop` it creates that marker, so the pane says the subagent
 //! finished and closes. A Claude Code transcript has no end record of its own, which is why the marker is needed.
 //!
 //! On `SessionStart` the hook records `claude --resume <session id>` for the pane (`tiili set-resume`).
@@ -70,9 +70,28 @@ pub struct Markers {
     pub done: PathBuf,
 }
 
-/// The folder the markers go in: `tiili-claude-subagents` in the temp folder.
+/// The markers live under this user's profile, never a shared temporary folder. Windows inherits the profile's
+/// user-private ACL; Unix additionally creates and verifies the marker directory with mode 0700. Without a home,
+/// the relative path is deliberately refused by `private_marker_dir`.
 pub fn marker_dir() -> PathBuf {
-    std::env::temp_dir().join("tiili-claude-subagents")
+    marker_home(&|name| std::env::var_os(name))
+        .unwrap_or_default()
+        .join(".tiili-claude-subagents")
+}
+
+/// The home the markers go under. On Windows `USERPROFILE` comes first: a `HOME` set by an MSYS or Cygwin shell
+/// may be a POSIX-style path that Windows does not see as absolute.
+pub fn marker_home(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["USERPROFILE", "HOME"]
+    } else {
+        &["HOME", "USERPROFILE"]
+    };
+    names
+        .iter()
+        .filter_map(|name| env(name))
+        .find(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Whether `id` is safe in a file name and a pane key: letters, digits, `-` and `_`.
@@ -184,22 +203,133 @@ pub fn watchable_pid(pid: Option<u32>) -> Option<u32> {
     pid.filter(|&pid| pid > 1 && cfg!(unix))
 }
 
-/// Records that a subagent's pane is being opened: a resumed subagent's old done marker is removed so its pane does
-/// not end at once.
-pub fn mark_started(markers: &Markers) -> io::Result<()> {
-    if let Some(dir) = markers.started.parent() {
-        fs::create_dir_all(dir)?;
+/// Refuses a marker directory that could belong to, or be changed by, another user. Existing unsafe directories
+/// are left alone rather than repaired: tightening one after another user planted entries would trust those entries.
+fn private_marker_dir(dir: &Path) -> io::Result<()> {
+    if !dir.is_absolute() {
+        return Err(unsafe_marker("the home folder is not known"));
     }
-    remove(&markers.done)?;
-    fs::write(&markers.started, "")
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = fs::DirBuilder::new();
+    match builder.create(dir) {
+        Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err),
+        _ => {}
+    }
+    let meta = fs::symlink_metadata(dir)?;
+    if !meta.is_dir() || is_link(&meta) {
+        return Err(unsafe_marker(
+            "the marker directory is not a plain directory",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if meta.uid() != unsafe { libc::geteuid() } || meta.permissions().mode() & 0o077 != 0 {
+            return Err(unsafe_marker(
+                "the marker directory is not private to this user",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn unsafe_marker(why: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, why)
+}
+
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Junctions and other reparse points must not redirect a marker either.
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.file_type().is_symlink()
+}
+
+/// Validates an existing marker before removing it. In particular, never follow a link to read or truncate it.
+fn marker_exists(path: &Path) -> io::Result<bool> {
+    let meta = match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        result => result?,
+    };
+    if !meta.is_file() || is_link(&meta) {
+        return Err(unsafe_marker("the marker is not a plain file"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // A hard link is also not a marker file we should reuse.
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        if meta.uid() != unsafe { libc::geteuid() } || meta.nlink() != 1 {
+            return Err(unsafe_marker(
+                "the marker is not a file of this user's alone",
+            ));
+        }
+    }
+    Ok(true)
+}
+
+fn create_marker(path: &Path) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map(drop)
+}
+
+fn marker_parent(markers: &Markers) -> io::Result<&Path> {
+    let dir = markers
+        .started
+        .parent()
+        .ok_or_else(|| unsafe_marker("no marker directory"))?;
+    if markers.done.parent() != Some(dir) {
+        return Err(unsafe_marker("markers do not share their directory"));
+    }
+    Ok(dir)
+}
+
+/// Records that a subagent's pane is being opened: a resumed subagent's old done marker is removed so its pane does
+/// not end at once. Exclusive creation never truncates an existing file or follows a planted link.
+pub fn mark_started(markers: &Markers) -> io::Result<()> {
+    private_marker_dir(marker_parent(markers)?)?;
+    let started = marker_exists(&markers.started)?;
+    let done = marker_exists(&markers.done)?;
+    if done {
+        remove(&markers.done)?;
+    }
+    if started {
+        remove(&markers.started)?;
+    }
+    create_marker(&markers.started)
 }
 
 /// Marks a subagent done when tiili opened a pane for it; one without a pane leaves nothing behind.
 pub fn mark_stopped(markers: &Markers) -> io::Result<()> {
-    if !markers.started.exists() {
+    let dir = marker_parent(markers)?;
+    if !dir.try_exists()? {
         return Ok(());
     }
-    fs::write(&markers.done, "")?;
+    private_marker_dir(dir)?;
+    if !marker_exists(&markers.started)? {
+        return Ok(());
+    }
+    if marker_exists(&markers.done)? {
+        remove(&markers.done)?;
+    }
+    create_marker(&markers.done)?;
     remove(&markers.started)
 }
 

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use tiili_lib::claude_hook::{
-    has_hooks, mark_started, mark_stopped, open_args, parse, resume_args, set_hooks, settings_path,
-    with_hooks, without_hooks, Hook, Markers, HOOK_COMMAND, HOOK_MARK,
+    has_hooks, mark_started, mark_stopped, marker_home, open_args, parse, resume_args, set_hooks,
+    settings_path, with_hooks, without_hooks, Hook, Markers, HOOK_COMMAND, HOOK_MARK,
 };
 use tiili_lib::integrations::{apply, status, Change, Env, Ran, Runner, CLAUDE_SUBAGENT_PANES};
 
@@ -212,6 +212,93 @@ fn done_markers_follow_start_and_stop() {
     assert!(!marks.done.exists());
 }
 
+/// A private directory and exclusive files keep another user's planted marker links from truncating unrelated
+/// files. All targets here are harmless scratch files; both marker operations must fail without changing them.
+#[cfg(unix)]
+#[test]
+fn planted_marker_links_never_change_their_targets() {
+    use std::os::unix::fs::symlink;
+    for (name, at_stop, hard_link) in [
+        ("started-link", false, false),
+        ("done-link-start", false, false),
+        ("done-link-stop", true, false),
+        ("started-hardlink", false, true),
+        ("done-hardlink", true, true),
+    ] {
+        let scratch = Scratch::new(name);
+        let marks = markers(&scratch.0.join("markers"), "a1");
+        let target = scratch.0.join("unrelated.txt");
+        fs::write(&target, "keep this text").unwrap();
+        mark_started(&marks).unwrap();
+        let planted = if name.starts_with("started") {
+            &marks.started
+        } else {
+            &marks.done
+        };
+        let _ = fs::remove_file(planted);
+        if hard_link {
+            fs::hard_link(&target, planted).unwrap();
+        } else {
+            symlink(&target, planted).unwrap();
+        }
+        let result = if at_stop {
+            mark_stopped(&marks)
+        } else {
+            mark_started(&marks)
+        };
+        assert!(result.is_err(), "{name} must be refused");
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "keep this text",
+            "{name}"
+        );
+    }
+}
+
+/// Refuse an existing shared directory or a link to one, and create new directories/files privately even when the
+/// process's umask would allow access. No existing directory's permissions are silently repaired.
+#[cfg(unix)]
+#[test]
+fn marker_directories_must_already_be_private_and_not_links() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let scratch = Scratch::new("unsafe-directories");
+    let shared = scratch.0.join("shared");
+    fs::create_dir(&shared).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).unwrap();
+    let marks = markers(&shared, "a1");
+    assert!(mark_started(&marks).is_err());
+    assert!(mark_stopped(&marks).is_err());
+    assert!(!marks.started.exists());
+    assert_eq!(
+        fs::metadata(&shared).unwrap().permissions().mode() & 0o777,
+        0o777
+    );
+
+    let link = scratch.0.join("redirect");
+    symlink(&shared, &link).unwrap();
+    assert!(mark_started(&markers(&link, "a1")).is_err());
+    assert!(mark_stopped(&markers(&link, "a1")).is_err());
+
+    let private = scratch.0.join("private");
+    let marks = markers(&private, "a1");
+    mark_started(&marks).unwrap();
+    assert_eq!(
+        fs::metadata(&private).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(&marks.started).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    // Duplicate starts, stops and a resumed ID all replace only valid markers.
+    mark_started(&marks).unwrap();
+    mark_stopped(&marks).unwrap();
+    mark_stopped(&marks).unwrap();
+    mark_started(&marks).unwrap();
+    assert!(marks.started.is_file());
+    assert!(!marks.done.exists());
+}
+
 /// The user's settings and hooks stay as they were, in their order: tiili's hooks are added once, replaced on a
 /// second add, and taking them out gives back the settings it started from.
 #[test]
@@ -376,4 +463,22 @@ fn a_new_version_rewrites_installed_hooks_only() {
     let now: Value =
         serde_json::from_str(&fs::read_to_string(settings_path(&home)).unwrap()).unwrap();
     assert_eq!(now, with_hooks(json!({})));
+}
+
+#[test]
+fn marker_home_prefers_the_profile_on_windows_and_home_elsewhere() {
+    let env = |name: &str| match name {
+        "HOME" => Some("/c/Users/me".into()),
+        "USERPROFILE" => Some(r"C:\Users\me".into()),
+        _ => None,
+    };
+    let expected = if cfg!(windows) {
+        r"C:\Users\me"
+    } else {
+        "/c/Users/me"
+    };
+    assert_eq!(marker_home(&env), Some(PathBuf::from(expected)));
+    let only_home = |name: &str| (name == "HOME").then(|| "/home/me".into());
+    assert_eq!(marker_home(&only_home), Some(PathBuf::from("/home/me")));
+    assert_eq!(marker_home(&|_: &str| Some("".into())), None);
 }
