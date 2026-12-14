@@ -15,8 +15,40 @@ export type ServerMessage =
 /** The line a spawn fails with when the bridge reports it could not start the shell. */
 const SHELL_FAILED = "The dev bridge could not open a shell: ";
 
-/** The name of the meta tag the dev server puts the bridge's per-run token in. */
-export const TOKEN_META = "tiili-bridge-token";
+/** The private launch URL's fragment parameter, kept only in this browser tab across reloads. */
+export const TOKEN_KEY = "tiili-bridge-token";
+
+/** Consumes a private launch fragment; public HTML and source never contain the credential. */
+export function browserBridgeToken(
+  href: string,
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+  replaceUrl: (url: string) => void,
+): string {
+  const url = new URL(href);
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const supplied = fragment.get(TOKEN_KEY);
+  const valid = (value: string | null): value is string => value !== null && /^[a-f0-9]{48}$/i.test(value);
+  if (supplied !== null) {
+    const token = valid(supplied) ? supplied : "";
+    try {
+      if (token) storage.setItem(TOKEN_KEY, token);
+      else storage.removeItem(TOKEN_KEY);
+    } catch {
+      // A browser refusing storage can still reload the original private launch URL.
+      return token;
+    }
+    fragment.delete(TOKEN_KEY);
+    url.hash = fragment.toString();
+    replaceUrl(url.href);
+    return token;
+  }
+  try {
+    const saved = storage.getItem(TOKEN_KEY);
+    return valid(saved) ? saved : "";
+  } catch {
+    return "";
+  }
+}
 
 export function encodeClient(message: ClientMessage): string {
   return JSON.stringify(message);
@@ -72,11 +104,15 @@ export interface WsOptions {
 }
 
 function defaultOptions(): WsOptions {
-  const meta = document.querySelector<HTMLMetaElement>(`meta[name="${TOKEN_META}"]`);
+  const token = browserBridgeToken(window.location.href, {
+    getItem: (key) => window.sessionStorage.getItem(key),
+    setItem: (key, value) => window.sessionStorage.setItem(key, value),
+    removeItem: (key) => window.sessionStorage.removeItem(key),
+  }, (url) => window.history.replaceState(window.history.state, "", url));
   return {
     openSocket: (url) => new WebSocket(url),
     page: window.location,
-    token: meta?.content ?? "",
+    token,
     clipboard: navigator.clipboard,
   };
 }
@@ -108,6 +144,10 @@ export function wsBackend(overrides: Partial<WsOptions> = {}): Backend {
     nativeMenus: false,
     spawn: (rows, cols, _cwd, prompt, onOutput) =>
       new Promise((resolve, reject) => {
+        if (!options.token) {
+          reject(new Error("Open the private shell preview URL printed by npm run dev:browser"));
+          return;
+        }
         const id = ++nextId;
         const socket = options.openSocket(bridgeUrl(options.page, rows, cols, prompt, options.token));
         socket.binaryType = "arraybuffer";

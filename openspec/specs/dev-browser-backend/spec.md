@@ -6,11 +6,19 @@ A real shell in tiili's terminal when the frontend runs in a plain browser from 
 ## Requirements
 
 ### Requirement: Bridge is local, tokened and dev-only
-The bridge SHALL listen on 127.0.0.1 only, SHALL refuse a connection without the per-run token the dev server gives the page, SHALL end the shell when its connection closes, and SHALL NOT be part of `npm run build` or the app bundle.
+The bridge SHALL listen on 127.0.0.1 only, SHALL refuse a connection without a per-run token, SHALL end the shell when its connection closes, and SHALL NOT be part of `npm run build` or the app bundle. The token SHALL be delivered only in a private launch URL printed to the developer's terminal, never in public HTML or JavaScript responses.
 
 #### Scenario: Wrong token
 - **WHEN** a WebSocket connects to `/pty` with a missing or wrong token
 - **THEN** the bridge refuses the handshake and starts no shell
+
+#### Scenario: Another local account requests the page
+- **WHEN** a client fetches the public preview page or its frontend source without the private launch URL
+- **THEN** no response discloses the per-run token and the client cannot start a shell
+
+#### Scenario: Private launch and reload
+- **WHEN** the developer opens the private launch URL printed for Vite's actual listening address
+- **THEN** the browser reads the fragment credential and retains it in that tab for reloads, removing it from the address bar when tab storage is available
 
 ### Requirement: Browser copy and paste
 In the browser preview copy and paste SHALL use the browser clipboard with the same shortcuts as the app, and right-click SHALL show an HTML menu with Copy and Paste.

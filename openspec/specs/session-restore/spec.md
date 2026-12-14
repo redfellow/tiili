@@ -28,11 +28,15 @@ When the restore setting is on, each shell pane SHALL show its saved normal-buff
 - **THEN** the output shows above the divider and a new prompt below it
 
 ### Requirement: Programs are not re-run
-tiili SHALL never re-run a program on restore. A pane that was running a command SHALL show a dim line `— was running: <command> —`, or `— was connected to <host> —` for a remote pane, and with tiili's zsh, bash or PowerShell integration a local pane's command SHALL be the newest entry of that shell's history so Up then Enter runs it. A remote pane SHALL never seed history. Other shells SHALL show the foreground program name only.
+tiili SHALL never re-run a program on restore. A pane SHALL show a dim command reminder, or a connected-host reminder for a remote pane. Output-derived command and host metadata SHALL be display only and SHALL NOT populate shell history. Only an explicit agent resume command recorded through the authenticated control channel may seed history in a local pane. A remote pane SHALL never seed history.
 
-#### Scenario: Up re-runs
+#### Scenario: Command reminder is display only
 - **WHEN** a zsh pane was running `npm run dev` at quit and tiili relaunches
-- **THEN** the pane shows `— was running: npm run dev —`, nothing runs, and Up puts `npm run dev` on the prompt
+- **THEN** the pane shows `— was running: npm run dev —`, nothing runs, and tiili does not add that command to shell history
+
+#### Scenario: Remote output claims a local host
+- **WHEN** remote output reports a local host and a command before tiili quits and relaunches
+- **THEN** the reported command is not added to local history, even though the saved pane has no remote host
 
 #### Scenario: Remote command is not seeded
 - **WHEN** a pane connected to a host had a recorded command at quit and tiili relaunches
@@ -53,18 +57,18 @@ The session SHALL be stored as a versioned `session.json` with one scrollback fi
 - **THEN** tiili opens one fresh window
 
 ### Requirement: Minimized panes reopen minimized
-A pane minimized when the app ended SHALL reopen minimized in its tab, with its folder, zoom, title and scrollback. Its program SHALL not run again. Its badge SHALL read `was running: <command>` when a command was recorded, and restoring it SHALL show the pane as other restored panes show, so Up then Enter runs the command again.
+A pane minimized when the app ended SHALL reopen minimized in its tab, with its folder, zoom, title and scrollback. Its program SHALL not run again. Its badge SHALL read `was running: <command>` when a command was recorded. Restoring it SHALL use the same reminder and history rules as other restored panes.
 
 #### Scenario: Dev server badge after relaunch
 - **WHEN** a minimized pane was running `npm run dev` at quit and tiili relaunches
 - **THEN** the bar shows a badge reading `was running: npm run dev` and nothing runs
 
-#### Scenario: Restore and re-run
-- **WHEN** the user clicks that badge, presses Up and Enter
-- **THEN** the pane is in the grid and `npm run dev` runs
+#### Scenario: Restore a command reminder
+- **WHEN** the user clicks that badge
+- **THEN** the pane is in the grid with its command reminder, and tiili does not add the reported command to history
 
 ### Requirement: Agent resume command offered
-When a local pane's agent has recorded a resume command, the restored pane SHALL show `— was running: <command> · resume: <resume command> —`, and where history is seeded the resume command SHALL be the newest entry instead of the command line. Nothing SHALL run until the user runs it. A remote pane SHALL show and seed none.
+When a local pane's agent has recorded a resume command through the authenticated control channel, the restored pane SHALL show `— was running: <command> · resume: <resume command> —`. With command restoration enabled, it SHALL be the newest shell history entry. Output-derived commands SHALL NOT be a fallback for absent or invalid resume commands. Nothing SHALL run until the user runs it. A remote pane SHALL show and seed none.
 
 #### Scenario: Resume an omp session
 - **WHEN** two panes in one folder run omp in different sessions and the user quits and relaunches
@@ -87,7 +91,7 @@ The resume command SHALL be saved with the pane's layout, so it survives a crash
 
 #### Scenario: Agent exited before quit
 - **WHEN** the user exits omp, runs `npm run dev` and quits
-- **THEN** the pane offers `npm run dev` and no resume command
+- **THEN** the pane shows `npm run dev` as a reminder, offers no resume command, and adds nothing to history
 
 #### Scenario: Crash
 - **WHEN** tiili is killed while a pane runs an agent, and relaunched
@@ -102,4 +106,4 @@ When the transcript a resume command was reported with no longer exists, or was 
 
 #### Scenario: Agent with no messages yet
 - **WHEN** the user starts omp, sends nothing and quits
-- **THEN** after relaunch Up gives `omp`
+- **THEN** after relaunch the pane shows `omp` as a reminder and adds nothing to history

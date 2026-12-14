@@ -976,7 +976,8 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
       row("Reopen", check(restoreScrollback, "Restore scrollback and commands"),
         infoButton("Reopen",
           "tiili always reopens its windows, panes and folders. With this on, each pane also gets back its " +
-          "scrollback and a line naming the command that was running. Off, neither is kept on disk."))),
+          "scrollback and a line naming the command that was running. Agents with a recorded resume command " +
+          "also offer it in shell history. Other command reminders are display only. Off, none is kept on disk."))),
   ];
 
   const remoteFields = section("Remote shells",
