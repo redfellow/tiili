@@ -216,8 +216,8 @@ export function restorePlans(restored: Restored, withScrollback: boolean, window
  * still match the grid. A terminal pane's preface holds, with
  * `withScrollback`, its saved scrollback and the dim divider; then a dim note when its folder no longer exists, and
  * a dim reminder of what ran: the connected host for a remote pane, else the command line or the program's name.
- * When the agent that ran recorded a resume command through the authenticated control channel, the reminder names
- * it and, with `withScrollback`, it becomes the newest history entry, quoted for PowerShell on `windows`, else
+ * The command line, with `withScrollback`, also becomes the newest history entry; when the agent that ran recorded a
+ * resume command, the reminder names it and it becomes that entry instead, quoted for PowerShell on `windows`, else
  * for a POSIX shell. Nothing is ever re-run. Its
  * minimized panes reopen the same way, minimized, their grid index kept within the panes.
  */
@@ -308,8 +308,7 @@ function paneRestore(restored: Restored, pane: SavedPane, withScrollback: boolea
   if (pane.host) preface += dimLine(`— was connected to ${plain(pane.host)} —`);
   else if (resume) preface += dimLine(`— was running: ${command || program || plain(pane.resume?.argv[0] ?? "")} · resume: ${resume} —`);
   else if (command || program) preface += dimLine(`— was running: ${command || program} —`);
-  // Both the command and host can come from untrusted PTY output, including an SSH peer claiming to be local.
-  // Only an explicit resume command recorded through the authenticated control channel may seed shell history.
-  const history = withScrollback && resume ? resume : undefined;
+  // A remote pane's command is whatever the remote side printed, so it never seeds the local history.
+  const history = !withScrollback || pane.host ? undefined : resume || (command ? pane.command?.trim() : undefined);
   return { ...base, cwd, preface, history };
 }

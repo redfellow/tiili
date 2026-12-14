@@ -74,9 +74,24 @@ pub struct Markers {
 /// user-private ACL; Unix additionally creates and verifies the marker directory with mode 0700. Without a home,
 /// the relative path is deliberately refused by `private_marker_dir`.
 pub fn marker_dir() -> PathBuf {
-    crate::claude_skill::home_dir(&|name| std::env::var_os(name))
+    marker_home(&|name| std::env::var_os(name))
         .unwrap_or_default()
         .join(".tiili-claude-subagents")
+}
+
+/// The home the markers go under. On Windows `USERPROFILE` comes first: a `HOME` set by an MSYS or Cygwin shell
+/// may be a POSIX-style path that Windows does not see as absolute.
+pub fn marker_home(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let names: &[&str] = if cfg!(windows) {
+        &["USERPROFILE", "HOME"]
+    } else {
+        &["HOME", "USERPROFILE"]
+    };
+    names
+        .iter()
+        .filter_map(|name| env(name))
+        .find(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// Whether `id` is safe in a file name and a pane key: letters, digits, `-` and `_`.

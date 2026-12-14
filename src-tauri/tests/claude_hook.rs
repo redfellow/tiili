@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 use tiili_lib::claude_hook::{
-    has_hooks, mark_started, mark_stopped, open_args, parse, resume_args, set_hooks, settings_path,
-    with_hooks, without_hooks, Hook, Markers, HOOK_COMMAND, HOOK_MARK,
+    has_hooks, mark_started, mark_stopped, marker_home, open_args, parse, resume_args, set_hooks,
+    settings_path, with_hooks, without_hooks, Hook, Markers, HOOK_COMMAND, HOOK_MARK,
 };
 use tiili_lib::integrations::{apply, status, Change, Env, Ran, Runner, CLAUDE_SUBAGENT_PANES};
 
@@ -463,4 +463,22 @@ fn a_new_version_rewrites_installed_hooks_only() {
     let now: Value =
         serde_json::from_str(&fs::read_to_string(settings_path(&home)).unwrap()).unwrap();
     assert_eq!(now, with_hooks(json!({})));
+}
+
+#[test]
+fn marker_home_prefers_the_profile_on_windows_and_home_elsewhere() {
+    let env = |name: &str| match name {
+        "HOME" => Some("/c/Users/me".into()),
+        "USERPROFILE" => Some(r"C:\Users\me".into()),
+        _ => None,
+    };
+    let expected = if cfg!(windows) {
+        r"C:\Users\me"
+    } else {
+        "/c/Users/me"
+    };
+    assert_eq!(marker_home(&env), Some(PathBuf::from(expected)));
+    let only_home = |name: &str| (name == "HOME").then(|| "/home/me".into());
+    assert_eq!(marker_home(&only_home), Some(PathBuf::from("/home/me")));
+    assert_eq!(marker_home(&|_: &str| Some("".into())), None);
 }

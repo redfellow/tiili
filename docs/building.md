@@ -11,7 +11,6 @@ npm run bundle        # installers for this OS, under src-tauri/target/**/bundle
 
 Signing, notarisation, icons and releases are covered in [`packaging.md`](packaging.md).
 
-
 ### Browser shell preview
 
 Run `npm run dev:browser` and open the **Private shell preview** URL printed in the terminal. The URL uses Vite's actual listening address and port, including a port selected with `-- --port 5173`.

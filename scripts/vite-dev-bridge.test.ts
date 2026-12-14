@@ -59,7 +59,6 @@ describe("lookupPr", () => {
   });
 });
 
-
 describe("private browser bridge launch", () => {
   it("Uses the actual selected origin, port and base in a fragment", () => {
     expect(bridgeLaunchUrl("http://[::1]:54321/preview/", "abc")).toBe(

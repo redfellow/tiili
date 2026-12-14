@@ -176,7 +176,6 @@ describe("WebSocket backend", () => {
   });
 });
 
-
 describe("private browser bridge credential", () => {
   const token = "0123456789abcdef".repeat(3);
   function storage() {

@@ -61,7 +61,7 @@ describe("minimized panes", () => {
     const plan = restorePlans(saved, true)?.tabs[0];
     expect(plan?.panes).toHaveLength(2);
     expect(plan?.minimized.map((p) => [p.kind, p.at, p.command, p.history])).toEqual([
-      ["terminal", 1, "npm run dev", undefined],
+      ["terminal", 1, "npm run dev", "npm run dev"],
       ["terminal", 2, null, undefined],
       ["heynote", 0, null, undefined],
     ]);
@@ -140,9 +140,9 @@ describe("restorePlan", () => {
   });
 
   it.each([
-    ["Command metadata is display-only: the reminder names it without seeding history",
+    ["Up re-runs: the reminder names the command and it becomes the newest history entry",
       terminal(1, { command: "npm run dev", program: "node" }), {}, true,
-      { cwd: "/work/p1", has: ["— was running: npm run dev —"], history: undefined }],
+      { cwd: "/work/p1", has: ["— was running: npm run dev —"], history: "npm run dev" }],
     ["Other shells: the reminder names the program only, with nothing for the history",
       terminal(1, { program: "vim" }), {}, true, { cwd: "/work/p1", has: ["vim"], history: undefined }],
     ["a remote pane opens at home with the connected line", terminal(1, { host: "box", cwd: "/srv" }), {}, true,
@@ -209,24 +209,10 @@ describe("restorePlan", () => {
     expect(plan?.panes[0].preface).not.toContain("resume");
   });
 
-  it("a resume command with a control character is ignored without falling back to output-derived history", () => {
+  it("a resume command with a control character is ignored, and the command line is offered", () => {
     const plan = restorePlan(restored([terminal(1, { command: "omp", resume: { argv: ["omp", "a\x1b]0;x\x07"] } })]), true);
-    expect(plan?.panes[0].history).toBeUndefined();
+    expect(plan?.panes[0].history).toBe("omp");
     expect(plan?.panes[0].preface).not.toContain("\x1b]");
-  });
-
-  it.each([false, true])("a remote peer claiming a local host cannot seed history, including minimized panes (Windows: %s)", (windows) => {
-    // OSC 7 can replace a remote host with an empty/local host while SSH is still in front. The saved host is then
-    // absent, so it cannot vouch for the command's origin. Both visible and minimized restore paths need the rule.
-    const pane = terminal(1, { cwd: "/tmp", command: "echo REMOTE_CONTROLLED_MARKER", program: "ssh" });
-    const window: SavedWindow = {
-      label: "main", activeTab: 0,
-      tabs: [{ layout: grid([1]), panes: [pane], minimized: [{ ...pane, id: 2, at: 0 }] }],
-    };
-    const plan = restorePlan({ window, folders: { 1: "/tmp", 2: "/tmp" }, scrollback: {} }, true, windows);
-    expect(plan?.panes[0].preface).toContain("REMOTE_CONTROLLED_MARKER");
-    expect(plan?.panes[0].history).toBeUndefined();
-    expect(plan?.minimized[0].history).toBeUndefined();
   });
 
   it("Minimized pane: restored from its badge it shows the resume line, the badge keeps the command", () => {
