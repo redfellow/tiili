@@ -1223,7 +1223,7 @@ export class Panes {
       this.placeMinimized(tab, pane, minimized === true ? {} : minimized);
       return;
     }
-    // In Zen a pane the user opens is shown alone.
+    // A pane the user opens ends Zen, so it shows in the grid.
     tab.add(pane, true);
     this.markFocused(tab, tab.panes.length - 1);
   }
@@ -1488,8 +1488,8 @@ export class Panes {
     if (pane.title !== undefined) showPaneChip(element, chip, pane.title);
     const focused = this.current();
     const hadKeyboard = focused !== undefined && focused.element.contains(document.activeElement);
-    // Laid out first, so the terminal opens at its pane's size. In Zen a pane the user opens is shown alone; one
-    // `tiili open` asked for or a restored one joins the hidden grid.
+    // Laid out first, so the terminal opens at its pane's size. A pane the user opens ends Zen; one `tiili open`
+    // asked for or a restored one joins the hidden grid.
     if (minimized && tab.panes.length > 0) this.placeMinimized(tab, pane, minimized === true ? {} : minimized);
     else {
       tab.add(pane, !requested && !restored);
