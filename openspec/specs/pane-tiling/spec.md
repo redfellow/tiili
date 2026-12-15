@@ -334,7 +334,7 @@ Each window SHALL have a Zen mode that shows only one pane, centred horizontally
 - **THEN** that pane shows centred at the Zen width, and turning Zen off lets it fill the window again
 
 #### Scenario: Last-but-one closed
-- **WHEN** Zen is on with two panes and one closes
+- **WHEN** Zen is on with two panes and the hidden one closes
 - **THEN** Zen stays on and the remaining pane shows centred at the Zen width
 
 #### Scenario: Theme changed while hidden
@@ -357,11 +357,23 @@ Each pane's title row SHALL have a Zen icon at its right end, shown while the po
 - **THEN** the lit Zen icon shows with its dot
 
 ### Requirement: Zen follows focus
-While Zen is on, focusing a pane by number or by the attention shortcut, opening a new pane from the user, or closing the Zen pane SHALL show the newly focused pane in Zen. A pane opened through pane control SHALL join the hidden grid without changing the Zen pane. Moving the Zen pane to another window SHALL end Zen in this window; the pane arrives normal.
+While Zen is on, focusing a pane by number or by the attention shortcut SHALL show the newly focused pane in Zen. Closing or minimizing the Zen pane, opening a new pane from the user, or restoring a minimized pane SHALL end Zen and show the grid; no other pane SHALL take the Zen pane's place. A pane opened through pane control SHALL join the hidden grid without changing the Zen pane. Moving the Zen pane to another window SHALL end Zen in this window; the pane arrives normal.
 
 #### Scenario: Focus by number in Zen
 - **WHEN** Zen shows pane 1 and the user presses ⌘3
 - **THEN** pane 3 is shown in Zen
+
+#### Scenario: Zen pane closed
+- **WHEN** Zen shows pane 1 of three and the user closes it
+- **THEN** Zen ends and the grid shows the other two panes
+
+#### Scenario: Zen pane minimized
+- **WHEN** Zen shows pane 1 of three and the user minimizes it
+- **THEN** Zen ends and the grid shows the other two panes
+
+#### Scenario: New pane in Zen
+- **WHEN** Zen is on and the user presses ⌘T
+- **THEN** Zen ends and the grid shows with the new pane focused
 
 #### Scenario: Agent opens a pane
 - **WHEN** Zen is on and `tiili open` opens a pane in this window

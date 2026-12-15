@@ -31,12 +31,12 @@ describe("Tab.add", () => {
   };
   it.each<[string, boolean, boolean, number | undefined]>([
     ["Open a pane: with Zen off the grid keeps showing", false, true, undefined],
-    ["Open a pane: with Zen on the new pane is shown alone", true, true, 3],
-    ["Open a pane: not shown alone leaves Zen off", false, false, undefined],
-    ["Open a pane: not shown alone leaves the Zen pane", true, false, 1],
-  ])("%s", (_name, zenOn, showAlone, expected) => {
+    ["Open a pane: with Zen on Zen ends and the grid shows", true, true, undefined],
+    ["Open a pane: joining the hidden grid leaves Zen off", false, false, undefined],
+    ["Open a pane: joining the hidden grid leaves the Zen pane", true, false, 1],
+  ])("%s", (_name, zenOn, reveal, expected) => {
     const t = tab(zenOn);
-    t.add(fakePane(3), showAlone);
+    t.add(fakePane(3), reveal);
     expect(t.zen).toBe(expected);
     vi.unstubAllGlobals();
   });
@@ -113,11 +113,13 @@ describe("Zen with one pane", () => {
     vi.unstubAllGlobals();
   });
 
-  it.each<[string, number, number]>([
-    ["Last-but-one closed: closing the hidden pane keeps Zen on the Zen pane", 2, 1],
-    ["Last-but-one closed: closing the Zen pane shows the other in Zen", 1, 2],
-  ])("%s", (_name, closed, expected) => {
-    const t = tabWith(2);
+  it.each<[string, number, number, number | undefined]>([
+    ["Last-but-one closed: closing the hidden pane keeps Zen on the Zen pane", 2, 2, 1],
+    ["Last-but-one closed: closing the Zen pane ends Zen", 2, 1, undefined],
+    ["Zen pane closed: with three panes Zen ends and no other pane takes it", 3, 1, undefined],
+    ["Zen pane closed: an unfocused hidden pane closing keeps Zen", 3, 3, 1],
+  ])("%s", (_name, count, closed, expected) => {
+    const t = tabWith(count);
     t.setZen(1);
     const pane = t.panes.find((p) => p.id === closed);
     if (pane) t.remove(pane);

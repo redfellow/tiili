@@ -196,15 +196,16 @@ export class Tab {
   }
 
   /**
-   * Adds `pane` at grid index `at`, last by default. With `showAlone` and Zen on, the pane takes Zen from the pane Zen
-   * showed. A pane added to a hidden tab, or hidden by Zen, holds its size until it is shown.
+   * Adds `pane` at grid index `at`, last by default. With `reveal` Zen ends, so the grid shows with the new pane in
+   * it; without, a pane added in Zen joins the hidden grid. A pane added to a hidden tab, or hidden by Zen, holds its
+   * size until it is shown.
    */
-  add(pane: Pane, showAlone = false, at = this.panes.length): void {
+  add(pane: Pane, reveal = false, at = this.panes.length): void {
     const index = Math.max(0, Math.min(at, this.panes.length));
     this.panes.splice(index, 0, pane);
     this.layout = { ...addPane(this.measured(), pane.id), order: this.panes.map((p) => p.id) };
     if (index <= this.focused) this.focused++;
-    if (showAlone && this.zen !== undefined) this.setZen(pane.id);
+    if (reveal) this.setZen(undefined);
     this.render();
     if (this.holds(pane)) pane.terminal?.holdSize();
   }
@@ -219,12 +220,8 @@ export class Tab {
     const wasFocused = index === this.focused;
     this.panes.splice(index, 1);
     this.layout = removePane(this.measured(), pane.id);
-    // When the Zen pane goes, the pane that takes the focus is shown alone, even when it is the last one.
-    if (this.panes.length === 0) this.setZen(undefined);
-    else if (this.zen === pane.id) {
-      const next = wasFocused ? Math.min(index, this.panes.length - 1) : this.focused - (index < this.focused ? 1 : 0);
-      this.setZen(this.panes[Math.max(0, next)]?.id);
-    }
+    // When the Zen pane goes (closed, minimized or moved), Zen ends and the grid shows again.
+    if (this.zen === pane.id || this.panes.length === 0) this.setZen(undefined);
     this.render();
     if (this.panes.length === 0) this.focused = -1;
     else if (wasFocused) this.markFocused(Math.min(index, this.panes.length - 1));
