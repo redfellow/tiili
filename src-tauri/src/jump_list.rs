@@ -5,7 +5,7 @@
 use std::mem::ManuallyDrop;
 use std::path::Path;
 
-use windows::core::{Interface, HSTRING, PWSTR};
+use windows::core::{Interface, HSTRING};
 use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
@@ -18,7 +18,8 @@ use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::Common::{IObjectArray, IObjectCollection};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink,
+    DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, SHStrDupW,
+    ShellLink,
 };
 
 use crate::launch::NEW_WINDOW_ARG;
@@ -58,8 +59,10 @@ unsafe fn add_task(exe: &Path) -> windows::core::Result<()> {
         link.SetArguments(&HSTRING::from(NEW_WINDOW_ARG))?;
         link.SetIconLocation(&exe, 0)?;
         link.SetDescription(&HSTRING::from("Open a new tiili window"))?;
-        // A task's title is the link's Title property; `title` outlives `SetValue`, which copies it.
-        let mut title: Vec<u16> = "New Window".encode_utf16().chain([0]).collect();
+        // A task's title is the link's Title property. `PROPVARIANT`'s `Drop` runs `PropVariantClear`, which frees
+        // `pwszVal` with `CoTaskMemFree`, so the string must come from the COM allocator (as `InitPropVariantFromString`
+        // does it), not from Rust: a Rust buffer here is freed twice and corrupts the heap.
+        let title = SHStrDupW(&HSTRING::from("New Window"))?;
         let value = PROPVARIANT {
             Anonymous: PROPVARIANT_0 {
                 Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
@@ -67,9 +70,7 @@ unsafe fn add_task(exe: &Path) -> windows::core::Result<()> {
                     wReserved1: 0,
                     wReserved2: 0,
                     wReserved3: 0,
-                    Anonymous: PROPVARIANT_0_0_0 {
-                        pwszVal: PWSTR(title.as_mut_ptr()),
-                    },
+                    Anonymous: PROPVARIANT_0_0_0 { pwszVal: title },
                 }),
             },
         };
