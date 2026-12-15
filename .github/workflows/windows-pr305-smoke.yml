@@ -1,0 +1,98 @@
+name: Windows startup smoke (PR 305)
+on:
+  push:
+    branches: [smoke/windows-pr305]
+
+permissions:
+  actions: read
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Download the published installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.5.0 --repo "$env:GITHUB_REPOSITORY" --pattern '*_x64-setup.exe' --dir baseline
+          if ($LASTEXITCODE -ne 0) { throw 'Release download failed' }
+          gh run download 48789373827 --repo "$env:GITHUB_REPOSITORY" --name tiili-windows-pr305-aa4df15 --dir candidate
+          if ($LASTEXITCODE -ne 0) { throw 'PR artifact download failed' }
+      - name: Install and launch each build four times
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'tiili-smoke'
+          $exe = Join-Path $installDir 'tiili.exe'
+          $baselineExitCount = 0
+          $candidatePassCount = 0
+          $baselineHeapCrash = $false
+          function Report($line) {
+            Write-Host $line
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $line
+          }
+
+          foreach ($build in @('baseline', 'candidate')) {
+            $setups = @(Get-ChildItem -LiteralPath $build -Filter '*-setup.exe')
+            if ($setups.Count -ne 1) { throw "Expected one installer in $build" }
+            # NSIS requires /D to be last and its value unquoted, even for paths with spaces.
+            $setup = Start-Process -FilePath $setups[0].FullName -ArgumentList "/S /D=$installDir" -Wait -PassThru
+            if ($setup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+              throw "$build install failed (exit $($setup.ExitCode))"
+            }
+            $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+            if ($build -eq 'baseline') { $baselineHash = (Get-FileHash -LiteralPath $exe).Hash }
+            if ($build -eq 'candidate' -and (Get-FileHash -LiteralPath $exe).Hash -eq $baselineHash) {
+              throw 'Candidate installation did not replace the baseline executable'
+            }
+            Report "### $build ($version)"
+            for ($attempt = 1; $attempt -le 4; $attempt++) {
+              $started = Get-Date
+              $app = Start-Process -FilePath $exe -PassThru
+              $timer = [Diagnostics.Stopwatch]::StartNew()
+              $sawWindow = $false
+              try {
+                while ($timer.Elapsed.TotalSeconds -lt 30 -and -not $app.WaitForExit(250)) {
+                  $app.Refresh()
+                  $sawWindow = $sawWindow -or ($app.MainWindowHandle -ne [IntPtr]::Zero)
+                }
+                $app.Refresh()
+                if ($app.HasExited) {
+                  $exitHex = '0x{0:X8}' -f $app.ExitCode
+                  $elapsed = [Math]::Round($timer.Elapsed.TotalSeconds, 1)
+                  Report "- Launch ${attempt}: exited after ${elapsed}s ($exitHex; window seen: $sawWindow)"
+                  # WER can log a crash after the process has already exited.
+                  Start-Sleep -Seconds 2
+                  $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000; StartTime = $started } -ErrorAction SilentlyContinue |
+                    Where-Object { $_.ProviderName -eq 'Application Error' -and $_.Message -match 'tiili\.exe' }
+                  foreach ($event in $events) {
+                    Write-Host $event.Message
+                    $exception = $event.Properties[6].Value
+                    Report "  - Application Error 1000: exception $exception"
+                  }
+                  if ($build -eq 'baseline') {
+                    $baselineExitCount++
+                    if ($exitHex -eq '0xC0000374' -or ($events.Message -match '0xc0000374')) { $baselineHeapCrash = $true }
+                  }
+                } elseif ($app.MainWindowHandle -eq [IntPtr]::Zero) {
+                  Report "- Launch ${attempt}: process alive but no visible main window at 30s (window seen: $sawWindow)"
+                } else {
+                  Report "- Launch ${attempt}: process alive and main window visible at 30s"
+                  if ($build -eq 'candidate') { $candidatePassCount++ }
+                }
+              } finally {
+                if (-not $app.HasExited) {
+                  if (-not $app.CloseMainWindow() -or -not $app.WaitForExit(3000)) {
+                    Stop-Process -InputObject $app -Force
+                    if (-not $app.WaitForExit(3000)) { throw 'tiili did not stop between launches' }
+                  }
+                }
+              }
+            }
+          }
+          Report "Baseline exited early on $baselineExitCount/4 launches; reported heap corruption reproduced: $baselineHeapCrash."
+          Report "PR build passed $candidatePassCount/4 launches."
+          if ($candidatePassCount -ne 4) { throw 'PR build failed the startup smoke test' }
+          if (-not $baselineHeapCrash) { Write-Warning 'The reported heap corruption did not reproduce on this runner' }
