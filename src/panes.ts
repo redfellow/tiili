@@ -1828,15 +1828,19 @@ export class Panes {
   }
 
   /**
-   * A bell or notification from pane `pane`'s shell: marks the pane unless the user is looking at it (it is the
-   * focused pane of the focused window), once its gate lets the signal through.
+   * A bell or notification from pane `pane`'s shell: marks the pane unless the user is looking at it.
+   * In the focused pane of the focused window, a message can play a sound without marking the pane.
    */
   private onSignal(pane: Pane, signal: AttentionSignal): void {
     const attention = this.backend.attention;
     const session = pane.session;
     if (!attention || !pane.gate || session === undefined) return;
-    if (pane === this.current() && document.hasFocus()) return;
-    const result = pane.gate.signal(signal, performance.now());
+    const now = performance.now();
+    if (pane === this.current() && document.hasFocus()) {
+      if (this.settings().attention.sound && pane.gate.soundWhileFocused(signal, now)) playAttentionSound();
+      return;
+    }
+    const result = pane.gate.signal(signal, now);
     if (!result) return;
     attention.mark(session, result.message, pane.chip.textContent ?? "").then((firstMessage) => {
       if (firstMessage && this.settings().attention.sound && !(pane === this.current() && document.hasFocus())) {

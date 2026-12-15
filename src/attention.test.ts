@@ -149,6 +149,21 @@ describe("AttentionGate", () => {
     expect(signals.map(([signal, at]) => gate.signal(signal, at))).toEqual(expected);
   });
 
+  it("plays focused messages, rate-limited; bells and empty messages stay silent", () => {
+    const gate = new AttentionGate();
+    expect(gate.soundWhileFocused(bell, 0)).toBe(false);
+    expect(gate.soundWhileFocused({ kind: "message", text: "" }, 0)).toBe(false);
+    expect(gate.soundWhileFocused(message, 1)).toBe(true);
+    expect(gate.soundWhileFocused(message, RATE_LIMIT_MS)).toBe(false);
+    expect(gate.soundWhileFocused(message, RATE_LIMIT_MS + 1)).toBe(true);
+  });
+
+  it("still marks a pane that sends a message just after the user switches away", () => {
+    const gate = new AttentionGate();
+    expect(gate.soundWhileFocused(message, 0)).toBe(true);
+    expect(gate.signal(message, 100)).toEqual({ action: "mark", message: "Done" });
+  });
+
   it("Hostile file: a thousand bells mark once", () => {
     const gate = new AttentionGate();
     const fired = Array.from({ length: 1000 }, (_, i) => gate.signal(bell, i)).filter(Boolean);

@@ -139,6 +139,14 @@ export type GateResult =
 /** Rate-limits new marks, but lets the first message upgrade a bare mark even if the two signals are spaced apart. */
 export class AttentionGate {
   private last: { at: number; hasMessage: boolean } | undefined;
+  private lastFocusedSound = -Infinity;
+
+  /** Rate-limits focused sounds without consuming the next unfocused mark. */
+  soundWhileFocused(signal: AttentionSignal, now: number): boolean {
+    if (signal.kind !== "message" || signal.text === "" || now - this.lastFocusedSound < RATE_LIMIT_MS) return false;
+    this.lastFocusedSound = now;
+    return true;
+  }
 
   /** Passes `signal`, heard at `now` milliseconds, through the gate. */
   signal(signal: AttentionSignal, now: number): GateResult {

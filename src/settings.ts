@@ -167,7 +167,7 @@ export type BounceMode = (typeof BOUNCE_MODES)[number];
 
 export interface AttentionSettings {
   notify: NotifyMode;
-  /** Play a sound for the first message from a pane that needs attention. */
+  /** Play a sound for attention messages, even from the pane in focus. */
   sound: boolean;
   /** The app icon shows the count of panes that need you. */
   badge: boolean;
