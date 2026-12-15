@@ -956,7 +956,7 @@ function createSettingsForm(options: SettingsDialogOptions, close: () => void): 
           "A desktop notification while no tiili window is in front: for messages only, or for bells too." +
           (options.platform === "windows" ? " Windows shows them only in installed builds of tiili." : ""))),
       row("Sound", check(sound, "Play a sound"), previewSound,
-        infoButton("Sound", "Plays once when a pane you aren't looking at sends an attention message. Bells are silent.")),
+        infoButton("Sound", "Plays for attention messages even from the pane in focus. Bells are silent.")),
       row(place, check(badge, "Badge the app icon"), element("span", { className: "settings-row-sub" }, asks),
         bounce.el),
       row("Claude Code", element("span", {}, "Add one line to its settings so tiili hears when it waits"), copyAgents,
